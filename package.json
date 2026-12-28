@@ -1,0 +1,13 @@
+{
+  "name": "airwave",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "lucide-static": "^1.96.0",
+    "music-metadata": "^13.10.0"
+  }
+}

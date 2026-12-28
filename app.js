@@ -1,0 +1,332 @@
+const $ = (s) => document.querySelector(s)
+const icon = (name) => `<i data-icon="${name}"></i>`
+const transport = {
+  play: 'M6 4Q6 2 8 3L21 11Q23 12 21 13L8 21Q6 22 6 20Z',
+  pause: 'M5 4H10V20H5ZM14 4H19V20H14Z',
+  'skip-back': 'M4 4H7V20H4ZM20 4V20L7 12Z',
+  'skip-forward': 'M17 4H20V20H17ZM4 4L17 12L4 20Z',
+}
+function icons(root = document) {
+  for (const el of root.querySelectorAll('i[data-icon]')) {
+    const name = el.dataset.icon
+    if (transport[name])
+      el.outerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${transport[name]}"/></svg>`
+    else el.style.setProperty('--icon', `url(/icons/${name}.svg)`)
+  }
+}
+icons()
+const artCache = new Map()
+function artwork(id) {
+  const key = id % 10
+  if (artCache.has(key)) return artCache.get(key)
+  const canvas = document.createElement('canvas')
+  const w = 480
+  canvas.width = canvas.height = w
+  const c = canvas.getContext('2d')
+  let seed = 95 + key
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const palettes = [
+    ['#ba5261', '#ff925d', '#ffcb75', '#ffefa7', '#b1514a', '#672f42', '#251f30', '#0e1420'],
+    ['#241446', '#a85fd9', '#ff9dd9', '#ffdadb', '#9147ac', '#632975', '#341846', '#160f28'],
+    ['#0a264b', '#277baf', '#b9e8ed', '#eafafa', '#4181ad', '#235680', '#142c54', '#101733'],
+    ['#161346', '#913797', '#fb7587', '#ffe2be', '#bd4086', '#552774', '#252354', '#130e31'],
+    ['#1e586a', '#7bb6b1', '#ffe4c7', '#fffde2', '#549999', '#256673', '#234456', '#102635'],
+    ['#384638', '#a8b489', '#e7d9a8', '#fff0c2', '#73886b', '#476052', '#233e33', '#102521'],
+  ]
+  const p = palettes[key % palettes.length]
+  const sky = c.createLinearGradient(0, 0, 0, w * 0.62)
+  sky.addColorStop(0, p[0])
+  sky.addColorStop(0.59, p[1])
+  sky.addColorStop(1, p[2])
+  c.fillStyle = sky
+  c.fillRect(0, 0, w, w)
+  const sun = key === 0 ? 254 : 85 + rand() * 310
+  c.fillStyle = p[3]
+  c.shadowBlur = 48
+  c.shadowColor = p[2]
+  c.beginPath()
+  c.arc(
+    sun,
+    key === 0 ? 184 : 100 + rand() * 100,
+    key === 0 ? 61 : 35 + rand() * 78,
+    0,
+    Math.PI * 2,
+  )
+  c.fill()
+  c.shadowBlur = 0
+  for (let i = 0; i < 110; i++) {
+    c.fillStyle = rand() > 0.5 ? '#ffd4ad18' : '#7633480d'
+    c.fillRect(rand() * 550 - 100, rand() * 245, rand() * 200, rand() * 4)
+  }
+  for (let j = 0; j < 8; j++) {
+    c.fillStyle = p[4 + Math.floor(j / 2)]
+    c.globalAlpha = j % 2 ? 1 : 0.66
+    const phase = rand() * 10
+    let noise = 0
+    for (let x = 0; x < w; x++) {
+      noise = noise * 0.95 + (rand() - 0.5) * 6
+      const edge = Math.abs(x - 240) / 240
+      const y =
+        236 +
+        j * 31 +
+        noise +
+        16 * Math.sin(x / 48 + phase) +
+        6 * Math.sin(x / 16 + phase) -
+        edge * (55 + j * 6)
+      if (key === 3) {
+        if (x % 21 === 0) c.fillRect(x, y - rand() * 110, 22, 480)
+      } else {
+        c.fillRect(x, y, 1, 480)
+        if (j >= 6 && rand() < 0.17) {
+          const h = rand() * rand() * 64 + 10
+          for (let k = 0; k < h; k++) c.fillRect(x - k * 0.18, y - h + k, k * 0.36 + rand() * 3, 2)
+        }
+      }
+    }
+  }
+  const image = c.getImageData(0, 0, w, w)
+  for (let i = 0; i < image.data.length; i += 4) {
+    const grain = (rand() - 0.5) * 24
+    for (let k = 0; k < 3; k++) image.data[i + k] += grain
+  }
+  c.putImageData(image, 0, 0)
+  const url = canvas.toDataURL('image/jpeg', 0.92)
+  artCache.set(key, url)
+  return url
+}
+for (let i = 0; i < 106; i++) {
+  const bar = document.createElement('b')
+  const amp = Math.abs(Math.sin(i * 0.135) * 0.63 + Math.cos(i * 0.26) * 0.37)
+  bar.style.height = `${5 + (11 + amp * 80) * (0.36 + Math.random() * 0.64)}%`
+  bar.style.opacity = 0.42 + Math.random() * 0.57
+  bar.style.animationDelay = `-${Math.random() * 2}s`
+  $('#wave').append(bar)
+}
+let state = {},
+  library = [],
+  menu = null,
+  unmute = 70,
+  toastTimer,
+  request = 0,
+  limit = 80
+const escape = (text) =>
+  String(text)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+const time = (n) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, '0')}`
+function toast(text) {
+  $('#toast').textContent = text
+  $('#toast').hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => ($('#toast').hidden = true), 2200)
+}
+function cover(id) {
+  const url = library[id]?.hasCover ? `/cover?id=${id}&v=${state.revision}` : artwork(id)
+  return `<img loading="lazy" alt="" src="${url}" data-id="${id}">`
+}
+document.addEventListener(
+  'error',
+  (e) => {
+    if (e.target instanceof HTMLImageElement && !e.target.src.startsWith('data:'))
+      e.target.src = artwork(+e.target.dataset.id)
+  },
+  true,
+)
+function row(track, index, item) {
+  const { id, title, artist, album, duration } = track
+  const active = !item && id === state.current
+  const key = item ? `data-key="${item.key}"` : `data-id="${id}"`
+  return `<div class="track ${active ? 'current' : ''}">
+    <span class="num">${active ? icon('audio-lines') : index + 1}</span>
+    <button class="song" data-action="${item ? 'jump' : 'select'}" ${key} title="Play ${escape(title)} now">
+      ${cover(id)}<span>${escape(title)}<small>${escape(artist)}</small></span>
+    </button>
+    ${item ? '' : `<span class="album">${escape(album)}</span>`}
+    <time>${time(duration)}</time>
+    ${
+      item
+        ? `<button class="edit" data-action="edit" ${key} aria-label="Options for ${escape(title)}">${icon('ellipsis')}</button>`
+        : `<button class="add" data-action="add" ${key} title="Add to queue" aria-label="Queue ${escape(title)}">${icon('plus')}</button>`
+    }
+    ${item && menu === item.key ? `<div class="menu"><button data-action="promote" ${key}>Play next</button><button data-action="remove" ${key}>Remove</button></div>` : ''}
+  </div>`
+}
+function renderLibrary() {
+  const q = $('#search').value.trim().toLowerCase()
+  const results = q
+    ? library.filter((t) => [t.title, t.artist, t.album].some((s) => s.toLowerCase().includes(q)))
+    : library
+  $('#count').textContent = library.length
+  $('#library').innerHTML =
+    results
+      .slice(0, limit)
+      .map((t, i) => row(t, i))
+      .join('') ||
+    `<div class="empty">${library.length ? 'No matching songs' : 'Choose a folder in station settings.'}</div>`
+  if (results.length > limit)
+    $('#library').insertAdjacentHTML(
+      'beforeend',
+      '<button class="empty" data-action="more">Show more songs</button>',
+    )
+  icons($('#library'))
+}
+function renderQueue() {
+  $('#queue').innerHTML =
+    state.queue.map((x, i) => row(library[x.id], i, x)).join('') ||
+    '<div class="empty">Add songs from your library or turn on Auto DJ.</div>'
+  icons($('#queue'))
+  const seconds = state.queue.reduce((n, x) => n + library[x.id].duration, 0)
+  const duration = seconds < 60 ? `${Math.round(seconds)} sec` : `${Math.round(seconds / 60)} min`
+  $('#total').textContent =
+    `${state.queue.length} ${state.queue.length === 1 ? 'song' : 'songs'} · ${duration}`
+  $('#auto').setAttribute('aria-checked', state.auto)
+}
+function shade(input) {
+  input.style.setProperty('--value', `${(100 * input.value) / (+input.max || 1)}%`)
+}
+function update(next) {
+  const old = state
+  state = next
+  const changed = old.revision !== next.revision
+  const current = library[next.current]
+  if (changed) {
+    $('#source span').textContent = next.folder
+      ? next.folder.split('/').pop() || '/'
+      : 'Demo library'
+    $('#search').value = ''
+    menu = null
+    limit = 80
+  }
+  if (changed || old.current !== next.current) {
+    $('#art').innerHTML = current ? cover(current.id) : ''
+    $('#title').textContent = current?.title || 'Queue empty'
+    $('#artist').textContent = current?.artist || 'Choose a song to play'
+    $('#duration').textContent = time(current?.duration || 0)
+    $('#seek').max = current?.duration || 0
+    renderLibrary()
+  }
+  if (changed || old.auto !== next.auto || JSON.stringify(old.queue) !== JSON.stringify(next.queue))
+    renderQueue()
+  $('#play').disabled = next.current === null && !next.queue.length
+  $('[data-action="next"]').disabled = !next.queue.length
+  $('[data-action="previous"]').disabled = !current && !next.history.length
+  $('#seek').disabled = !next.started || !!next.error
+  $('#status').textContent = next.playing ? 'On air' : 'Off air'
+  $('#status').classList.toggle('live', next.playing)
+  $('#wave').classList.toggle('live-wave', next.playing)
+  if (old.playing !== next.playing) {
+    $('#play').dataset.action = next.playing ? 'pause' : 'play'
+    $('#play').ariaLabel = next.playing ? 'Pause' : 'Play'
+    $('#play').innerHTML = icon($('#play').dataset.action)
+    icons($('#play'))
+  }
+  for (const input of [$('#volume'), $('#seek')]) {
+    if (!input.matches(':active')) {
+      input.value = input.id === 'volume' ? next.volume : next.position
+      shade(input)
+    }
+  }
+  if (old.volume !== next.volume) {
+    $('#mute').innerHTML = icon(next.volume ? 'volume-2' : 'volume-x')
+    icons($('#mute'))
+    $('#mute').ariaLabel = next.volume ? 'Mute' : 'Unmute'
+  }
+  $('#elapsed').textContent = time(+$('#seek').value)
+  $('#error').hidden = !next.error && !next.scanning
+  $('#error').textContent = next.scanning ? 'Scanning music folder…' : next.error
+}
+async function refresh() {
+  const ticket = ++request
+  try {
+    const next = await (await fetch('/state')).json()
+    const songs =
+      next.revision === state.revision ? library : await (await fetch('/library')).json()
+    if (ticket !== request) return
+    library = songs
+    update(next)
+  } catch (e) {
+    $('#error').hidden = false
+    $('#error').textContent = 'Station disconnected. Reconnecting…'
+    console.error(e)
+  }
+}
+async function command(action, data = {}) {
+  const res = await fetch('/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, version: state.revision, ...data }),
+  })
+  if (!res.ok) throw Error((await res.json()).error || 'Command failed')
+  await refresh()
+}
+const run = (...args) => command(...args).catch((e) => toast(e.message))
+document.addEventListener('click', async (e) => {
+  const button = e.target.closest('[data-action]')
+  if (!button) return
+  const { action, key, id } = button.dataset
+  if (action === 'edit') {
+    menu = menu === +key ? null : +key
+    renderQueue()
+    return
+  }
+  if (action === 'more') {
+    limit += 80
+    renderLibrary()
+    return
+  }
+  menu = null
+  try {
+    await command(action, { key: +key, id: +id })
+    if (action === 'add') toast('Added to queue')
+    if (key) renderQueue()
+  } catch (e) {
+    toast(e.message)
+  }
+})
+$('#search').oninput = () => {
+  limit = 80
+  renderLibrary()
+  $('#library').scrollTop = 0
+}
+$('#auto').onclick = () => run('auto', { value: !state.auto })
+$('#mute').onclick = () => {
+  if (state.volume) unmute = state.volume
+  run('volume', { value: state.volume ? 0 : unmute })
+}
+for (const input of document.querySelectorAll('input[type=range]')) {
+  input.oninput = () => {
+    shade(input)
+    if (input.id === 'seek') $('#elapsed').textContent = time(+input.value)
+  }
+  input.onchange = () => run(input.id, { value: +input.value })
+}
+for (const button of document.querySelectorAll('.settings'))
+  button.onclick = () => {
+    $('#path').value = state.folder || ''
+    $('#warning').textContent = ''
+    $('#save').textContent = state.folder ? 'Rescan folder' : 'Scan folder'
+    $('dialog').showModal()
+  }
+$('#close').onclick = () => $('dialog').close()
+$('#demo').onclick = () => load('')
+$('form').onsubmit = (e) => {
+  e.preventDefault()
+  if (!$('#path').value.trim()) $('#warning').textContent = 'Enter a folder path.'
+  else load($('#path').value)
+}
+async function load(value) {
+  $('#save').disabled = $('#demo').disabled = true
+  $('#warning').textContent = 'Scanning…'
+  try {
+    await command('load', { value })
+    $('dialog').close()
+  } catch (e) {
+    $('#warning').textContent = e.message
+  } finally {
+    $('#save').disabled = $('#demo').disabled = false
+  }
+}
+await refresh()
+setInterval(refresh, 900)

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Airwave · Station control</title>
+    <link rel="icon" href="/icons/radio.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <h1><i data-icon="radio"></i>Airwave</h1>
+        <span id="status">Off air</span>
+        <button class="settings" aria-label="Station settings" title="Station settings">
+          <i data-icon="settings"></i>
+        </button>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="player" aria-label="Player">
+        <div id="art"></div>
+        <div class="info">
+          <div class="eyebrow"><i data-icon="audio-lines"></i>Now playing</div>
+          <h2 id="title"></h2>
+          <div id="artist"></div>
+        </div>
+        <div id="wave" aria-hidden="true"></div>
+        <div class="progress">
+          <span id="elapsed">0:00</span>
+          <input type="range" id="seek" min="0" value="0" step=".1" aria-label="Seek" />
+          <span id="duration">0:00</span>
+        </div>
+        <div class="controls">
+          <button
+            data-action="previous"
+            title="Previous or restart"
+            aria-label="Previous or restart"
+          >
+            <i data-icon="skip-back"></i>
+          </button>
+          <button id="play" aria-label="Play"><i data-icon="play"></i></button>
+          <button data-action="next" title="Next" aria-label="Next">
+            <i data-icon="skip-forward"></i>
+          </button>
+          <button id="mute" aria-label="Mute"><i data-icon="volume-2"></i></button>
+          <input type="range" id="volume" aria-label="Volume" min="0" max="100" />
+        </div>
+      </section>
+      <div id="error" role="alert" hidden></div>
+      <div class="panels">
+        <section>
+          <div class="heading">
+            <h2>Music library</h2>
+            <span id="count"></span>
+            <button class="settings" id="source">
+              <i data-icon="folder"></i><span>Demo library</span><i data-icon="chevron-down"></i>
+            </button>
+          </div>
+          <label class="search"
+            ><i data-icon="search"></i
+            ><input
+              id="search"
+              placeholder="Search songs, artists, albums..."
+              type="search"
+              aria-label="Search library"
+          /></label>
+          <div class="track labels">
+            <span>#</span><span>Title</span><span class="album">Album</span
+            ><i data-icon="clock-3" aria-label="Duration"></i>
+          </div>
+          <div id="library"></div>
+        </section>
+        <section>
+          <div class="heading">
+            <h2>Up next</h2>
+            <button id="auto" role="switch" title="Automatically fill the queue with random songs">
+              <i data-icon="shuffle"></i>Auto DJ<b></b>
+            </button>
+          </div>
+          <div id="queue"></div>
+          <footer><i data-icon="list-music"></i><span id="total"></span></footer>
+        </section>
+      </div>
+    </main>
+    <dialog>
+      <form>
+        <div class="heading">
+          <h2>Station settings</h2>
+          <button type="button" aria-label="Close" id="close"><i data-icon="x"></i></button>
+        </div>
+        <label for="path">Music folder</label>
+        <p>
+          Enter a folder path on the station computer. Airwave scans subfolders, stops playback and
+          resets the queue.
+        </p>
+        <input id="path" placeholder="/home/me/Music" autocomplete="off" />
+        <p id="warning" role="alert"></p>
+        <div class="actions">
+          <button type="button" id="demo">Use demo library</button
+          ><button id="save">Scan folder</button>
+        </div>
+      </form>
+    </dialog>
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>
