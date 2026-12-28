@@ -104,6 +104,7 @@ for (let i = 0; i < 106; i++) {
 }
 let state = {},
   library = [],
+  showingBumpers = false,
   menu = null,
   unmute = 70,
   toastTimer,
@@ -141,7 +142,7 @@ function row(track, index, item) {
   return `<div class="track ${active ? 'current' : ''}">
     <span class="num">${active ? icon('audio-lines') : index + 1}</span>
     <button class="song" data-action="${item ? 'jump' : 'select'}" ${key} title="Play ${escape(title)} now">
-      ${cover(id)}<span>${escape(title)}<small>${escape(artist)}</small></span>
+      ${cover(id)}<span>${escape(title)}<small>${track.bumper ? 'Station bumper' : escape(artist)}</small></span>
     </button>
     ${item ? '' : `<span class="album">${escape(album)}</span>`}
     <time>${time(duration)}</time>
@@ -154,21 +155,37 @@ function row(track, index, item) {
   </div>`
 }
 function renderLibrary() {
+  const folder = showingBumpers ? state.bumperFolder : state.folder
+  $('#source span').textContent = folder
+    ? folder.split('/').pop() || '/'
+    : showingBumpers
+      ? 'Set folder'
+      : 'Demo library'
+  $('#source').title = folder || 'Choose a folder'
+  $('#music').setAttribute('aria-pressed', !showingBumpers)
+  $('#bumpers').setAttribute('aria-pressed', showingBumpers)
+  $('#schedule').hidden = !showingBumpers || !state.bumperCount
+  $('#search').placeholder = showingBumpers
+    ? 'Search bumpers...'
+    : 'Search songs, artists, albums...'
+  const items = showingBumpers ? library.slice(state.size) : library.slice(0, state.size)
   const q = $('#search').value.trim().toLowerCase()
   const results = q
-    ? library.filter((t) => [t.title, t.artist, t.album].some((s) => s.toLowerCase().includes(q)))
-    : library
-  $('#count').textContent = library.length
+    ? items.filter((t) => [t.title, t.artist, t.album].some((s) => s.toLowerCase().includes(q)))
+    : items
+  $('#count').textContent = items.length
+  const empty = showingBumpers
+    ? 'Choose “Set folder” to add station bumpers and schedule them between songs.'
+    : 'Choose a folder in station settings.'
   $('#library').innerHTML =
     results
       .slice(0, limit)
       .map((t, i) => row(t, i))
-      .join('') ||
-    `<div class="empty">${library.length ? 'No matching songs' : 'Choose a folder in station settings.'}</div>`
+      .join('') || `<div class="empty">${items.length ? 'No matches' : empty}</div>`
   if (results.length > limit)
     $('#library').insertAdjacentHTML(
       'beforeend',
-      '<button class="empty" data-action="more">Show more songs</button>',
+      '<button class="empty" data-action="more">Show more</button>',
     )
   icons($('#library'))
 }
@@ -179,8 +196,9 @@ function renderQueue() {
   icons($('#queue'))
   const seconds = state.queue.reduce((n, x) => n + library[x.id].duration, 0)
   const duration = seconds < 60 ? `${Math.round(seconds)} sec` : `${Math.round(seconds / 60)} min`
+  const noun = state.queue.some((x) => library[x.id].bumper) ? 'track' : 'song'
   $('#total').textContent =
-    `${state.queue.length} ${state.queue.length === 1 ? 'song' : 'songs'} · ${duration}`
+    `${state.queue.length} ${noun}${state.queue.length === 1 ? '' : 's'} · ${duration}`
   $('#auto').setAttribute('aria-checked', state.auto)
 }
 function shade(input) {
@@ -192,17 +210,21 @@ function update(next) {
   const changed = old.revision !== next.revision
   const current = library[next.current]
   if (changed) {
-    $('#source span').textContent = next.folder
-      ? next.folder.split('/').pop() || '/'
-      : 'Demo library'
     $('#search').value = ''
     menu = null
     limit = 80
   }
+  if (changed || old.bumperEvery !== next.bumperEvery) $('#every').value = next.bumperEvery
+  const remaining = next.bumperEvery - next.songsSinceBumper
+  $('#upcoming').hidden = !next.bumperEvery
+  $('#upcoming').textContent =
+    `Auto bumper after ${remaining} more song${remaining === 1 ? '' : 's'}`
   if (changed || old.current !== next.current) {
     $('#art').innerHTML = current ? cover(current.id) : ''
     $('#title').textContent = current?.title || 'Queue empty'
-    $('#artist').textContent = current?.artist || 'Choose a song to play'
+    $('#artist').textContent = current?.bumper
+      ? 'Station bumper'
+      : current?.artist || 'Choose a song to play'
     $('#duration').textContent = time(current?.duration || 0)
     $('#seek').max = current?.duration || 0
     renderLibrary()
@@ -234,15 +256,23 @@ function update(next) {
     $('#mute').ariaLabel = next.volume ? 'Mute' : 'Unmute'
   }
   $('#elapsed').textContent = time(+$('#seek').value)
-  $('#error').hidden = !next.error && !next.scanning
-  $('#error').textContent = next.scanning ? 'Scanning music folder…' : next.error
+  $('#error').hidden = !next.error && !next.scanning && !next.bumperWarning
+  $('#error').textContent = next.scanning
+    ? 'Scanning audio folder…'
+    : next.error || next.bumperWarning
 }
 async function refresh() {
   const ticket = ++request
   try {
     const next = await (await fetch('/state')).json()
     const songs =
-      next.revision === state.revision ? library : await (await fetch('/library')).json()
+      next.revision === state.revision
+        ? library
+        : (
+            await Promise.all(
+              ['/library', '/bumpers'].map(async (path) => (await fetch(path)).json()),
+            )
+          ).flat()
     if (ticket !== request) return
     library = songs
     update(next)
@@ -291,6 +321,23 @@ $('#search').oninput = () => {
   $('#library').scrollTop = 0
 }
 $('#auto').onclick = () => run('auto', { value: !state.auto })
+for (const tab of document.querySelectorAll('.libraries button')) {
+  tab.onclick = () => {
+    showingBumpers = tab.id === 'bumpers'
+    $('#search').value = ''
+    $('#search').oninput()
+  }
+}
+$('#schedule').onsubmit = async (e) => {
+  e.preventDefault()
+  try {
+    const value = $('#every').valueAsNumber
+    await command('schedule', { value })
+    toast(value ? `Bumper every ${value} song${value === 1 ? '' : 's'}` : 'Automatic bumpers off')
+  } catch (error) {
+    toast(error.message)
+  }
+}
 $('#mute').onclick = () => {
   if (state.volume) unmute = state.volume
   run('volume', { value: state.volume ? 0 : unmute })
@@ -304,14 +351,22 @@ for (const input of document.querySelectorAll('input[type=range]')) {
 }
 for (const button of document.querySelectorAll('.settings'))
   button.onclick = () => {
-    $('#path').value = state.folder || ''
+    const folder = showingBumpers ? state.bumperFolder : state.folder
+    $('#folders label').textContent = showingBumpers ? 'Bumpers folder' : 'Music folder'
+    $('#folders p').textContent = showingBumpers
+      ? 'Choose a separate folder on the station computer, outside the music folder. Scanning replaces queued bumpers and preserves songs.'
+      : 'Enter a folder path on the station computer. Airwave scans subfolders, stops playback and resets the queue.'
+    $('#path').placeholder = showingBumpers ? '/home/me/Bumpers' : '/home/me/Music'
+    $('#path').value = folder || ''
+    $('#demo').textContent = showingBumpers ? 'Remove library' : 'Use demo library'
+    $('#demo').disabled = showingBumpers && !folder
     $('#warning').textContent = ''
-    $('#save').textContent = state.folder ? 'Rescan folder' : 'Scan folder'
+    $('#save').textContent = folder ? 'Rescan folder' : 'Scan folder'
     $('dialog').showModal()
   }
 $('#close').onclick = () => $('dialog').close()
 $('#demo').onclick = () => load('')
-$('form').onsubmit = (e) => {
+$('#folders').onsubmit = (e) => {
   e.preventDefault()
   if (!$('#path').value.trim()) $('#warning').textContent = 'Enter a folder path.'
   else load($('#path').value)
@@ -320,7 +375,7 @@ async function load(value) {
   $('#save').disabled = $('#demo').disabled = true
   $('#warning').textContent = 'Scanning…'
   try {
-    await command('load', { value })
+    await command(showingBumpers ? 'loadBumpers' : 'load', { value })
     $('dialog').close()
   } catch (e) {
     $('#warning').textContent = e.message

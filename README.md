@@ -33,6 +33,14 @@ HOST=127.0.0.1 npm start
 
 The folder selected in settings, volume and Auto DJ preference are saved in `.airwave.json`. The queue and playback position last only for the current session. Playback starts only on request. A device or playback failure stops the player and displays an error.
 
+## Station bumpers
+
+Open **Bumpers → Set folder** and scan a folder of short station IDs or announcements. Use separate folders, for example `~/Music` and `~/Bumpers`, with neither inside the other. Both libraries support the same formats and nested folders.
+
+Enter the number of songs between bumpers and click **Apply**. For example, `3` plays a random bumper after three completed songs, just before the fourth. `0` disables automatic bumpers (the default). **Up next** shows the countdown. This works with manual queues and Auto DJ. Skips don’t count, and no automatic bumper plays at the end of an empty queue.
+
+Click a bumper to play immediately, or use **+** to queue it. A manually played bumper resets the count. Rescanning the bumper folder clears queued bumpers and preserves songs. The folder and interval persist across restarts; the count resets on restart, rescan or schedule change.
+
 ## Test
 
 `npm test` runs queue tests and an integration test using temporary MP3 and FLAC tones. Tests require `ffmpeg` and `mpv` and use silent output.

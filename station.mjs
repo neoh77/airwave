@@ -5,6 +5,10 @@ export class Station {
   current = null
   sequence = 0
   started = false
+  bumperCount = 0
+  bumperEvery = 0
+  songsSinceBumper = 0
+  lastBumper = null
   constructor(size) {
     this.size = size
     if (size) this.current = 0
@@ -13,11 +17,47 @@ export class Station {
   fill() {
     if (!this.auto || !this.size) return
     while (this.queue.length < 4) {
-      const recent = [this.current, ...this.queue.map((x) => x.id)].slice(1 - this.size)
+      const recent = [this.current, ...this.queue.map((x) => x.id)]
+        .filter((id) => id !== null && id < this.size)
+        .slice(1 - this.size)
       let id = Math.floor(Math.random() * this.size)
       while (this.size > 1 && recent.includes(id)) id = (id + 1) % this.size
       this.queue.push({ id, key: ++this.sequence, random: true })
     }
+  }
+  setBumpers(count, every) {
+    if (this.current !== null && this.current >= this.size)
+      throw Error('Wait for the current bumper to finish before changing its folder.')
+    // A rescan can reassign bumper IDs. Keep only song references.
+    this.queue = this.queue.filter((x) => x.id < this.size)
+    this.history = this.history.filter((id) => id < this.size)
+    this.bumperCount = count
+    this.lastBumper = null
+    this.schedule(every)
+    this.fill()
+  }
+  schedule(every) {
+    if (!Number.isSafeInteger(every) || every < 0)
+      throw Error('Enter a whole number of songs, or 0 to turn scheduling off.')
+    if (every && !this.bumperCount) throw Error('Choose a bumper folder first.')
+    this.bumperEvery = every
+    this.songsSinceBumper = 0
+  }
+  // Only natural end-of-file events count. Leave the next song in place during a bumper.
+  finish() {
+    if (this.bumperEvery && this.current !== null && this.current < this.size) {
+      this.songsSinceBumper++
+      if (this.songsSinceBumper >= this.bumperEvery) {
+        this.songsSinceBumper = 0
+        if (this.queue[0]?.id < this.size) {
+          let id = this.size + Math.floor(Math.random() * this.bumperCount)
+          if (id === this.lastBumper) id = this.size + ((id - this.size + 1) % this.bumperCount)
+          this.select(id)
+          return
+        }
+      }
+    }
+    this.next()
   }
   setAuto(enabled) {
     this.auto = enabled
@@ -43,6 +83,10 @@ export class Station {
     if (this.started && this.current !== null) this.history.push(this.current)
     if (this.history.length > 100) this.history.shift()
     this.current = id ?? null
+    if (id != null && id >= this.size) {
+      this.lastBumper = id
+      this.songsSinceBumper = 0
+    }
     this.started = id != null
     if (this.size > 1 && this.queue[0]?.random && this.queue[0].id === id) this.queue.shift()
     this.fill()
@@ -53,6 +97,7 @@ export class Station {
   previous() {
     if (!this.history.length) return
     if (this.current !== null) this.queue.unshift({ id: this.current, key: ++this.sequence })
-    this.current = this.history.pop()
+    this.started = false
+    this.select(this.history.pop())
   }
 }

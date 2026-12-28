@@ -13,8 +13,15 @@ test(
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'airwave-test-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
-    mkdirSync(join(dir, 'nested'))
-    for (const name of ['nested/first.flac', 'second.mp3']) {
+    const music = join(dir, 'music')
+    const bumpers = join(dir, 'bumpers')
+    mkdirSync(join(music, 'nested'), { recursive: true })
+    mkdirSync(join(bumpers, 'nested'), { recursive: true })
+    for (const name of [
+      'music/nested/first.flac',
+      'music/second.mp3',
+      'bumpers/nested/ident.wav',
+    ]) {
       execFileSync('ffmpeg', [
         '-loglevel',
         'error',
@@ -25,7 +32,7 @@ test(
         join(dir, name),
       ])
     }
-    const server = spawn(process.execPath, ['server.mjs', dir], {
+    const server = spawn(process.execPath, ['server.mjs', music], {
       env: {
         ...process.env,
         PORT: '0',
@@ -46,8 +53,8 @@ test(
     const [output] = await once(server.stdout, 'data')
     const url = output.toString().trim().split(' ')[1]
     const get = async (path) => (await fetch(url + path)).json()
-    const { revision } = await get('/state')
     const act = async (action, value) => {
+      const { revision } = await get('/state')
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -68,11 +75,19 @@ test(
       (await get('/library')).map((t) => t.title),
       ['first', 'second'],
     )
+    await act('loadBumpers', bumpers)
+    assert.deepEqual(
+      (await get('/bumpers')).map((t) => t.title),
+      ['ident'],
+    )
+    assert.equal((await get('/library')).length, 2)
+    await act('schedule', 1)
     await act('play')
     await until((s) => s.position > 0)
     await act('pause')
     assert.equal((await get('/state')).playing, false)
     await act('play')
+    await until((s) => s.current === 2 && s.position > 0)
     await until((s) => s.current === 1 && s.position > 0)
     await act('auto', false)
     await until((s) => s.current === null && !s.playing)

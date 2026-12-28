@@ -1,7 +1,7 @@
 import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
-import { opendir } from 'node:fs/promises'
+import { opendir, realpath } from 'node:fs/promises'
 import { tmpdir, homedir, networkInterfaces } from 'node:os'
 import { join, resolve, basename, extname } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -14,6 +14,13 @@ const config = process.env.AIRWAVE_CONFIG || '.airwave.json'
 const password = process.env.AIRWAVE_PASSWORD
 const settings = existsSync(config) ? JSON.parse(readFileSync(config)) : {}
 let folder = process.argv[2] ?? process.env.MUSIC_DIR ?? settings.folder ?? ''
+let bumperFolder = settings.bumperFolder ?? ''
+let bumpers = []
+let bumperWarning = ''
+function getTrack(id) {
+  if (!Number.isInteger(id)) return
+  return id < tracks.length ? tracks[id] : bumpers[id - tracks.length]
+}
 let volume = settings.volume ?? 70,
   station = new Station(0),
   tracks = [],
@@ -24,7 +31,17 @@ let player,
   position = 0,
   error = ''
 function save() {
-  writeFileSync(config, JSON.stringify({ folder, volume, auto: station.auto }), { mode: 0o600 })
+  writeFileSync(
+    config,
+    JSON.stringify({
+      folder,
+      bumperFolder,
+      bumperEvery: settings.bumperEvery ?? 0,
+      volume,
+      auto: station.auto,
+    }),
+    { mode: 0o600 },
+  )
 }
 async function scan(dir, list) {
   for await (const file of await opendir(dir)) {
@@ -52,23 +69,44 @@ async function scan(dir, list) {
     }
   }
 }
-async function load(input) {
+async function load(input, isBumper = false) {
   if (scanning) throw Error('A scan is already running.')
   scanning = true
   try {
-    const dir = input ? resolve(input.replace(/^~(?=\/|$)/, homedir())) : ''
-    const list = dir ? [] : demos
+    let dir = input ? resolve(input.replace(/^~(?=\/|$)/, homedir())) : ''
+    const list = dir || isBumper ? [] : demos
     if (dir) {
+      try {
+        dir = await realpath(dir)
+      } catch {
+        throw Error('Cannot open this folder on the station computer.')
+      }
+      const other = isBumper ? folder : bumperFolder
+      if (
+        other &&
+        (join(dir, '/').startsWith(join(other, '/')) || join(other, '/').startsWith(join(dir, '/')))
+      )
+        throw Error('Choose separate music and bumper folders. Neither can be inside the other.')
       try {
         await scan(dir, list)
       } catch {
-        throw Error(
-          'Cannot open this folder on the station computer. Check the path and permissions.',
-        )
+        throw Error('Cannot read this folder. Check its permissions.')
       }
       if (!list.length) throw Error('No readable audio files found in that folder.')
       list.sort((a, b) => a.title.localeCompare(b.title))
-      list.forEach((x, id) => (x.id = id))
+      list.forEach((x, id) => {
+        x.id = isBumper ? tracks.length + id : id
+        if (isBumper) x.bumper = true
+      })
+    }
+    if (isBumper) {
+      station.setBumpers(list.length, dir ? (settings.bumperEvery ?? 0) : 0)
+      bumperFolder = dir
+      bumpers = list
+      bumperWarning = ''
+      settings.bumperEvery = station.bumperEvery
+      revision++
+      return
     }
     stop()
     tracks = list
@@ -76,6 +114,8 @@ async function load(input) {
     revision++
     station = new Station(tracks.length)
     station.setAuto(settings.auto ?? true)
+    bumpers.forEach((track, index) => (track.id = tracks.length + index))
+    if (bumpers.length) station.setBumpers(bumpers.length, settings.bumperEvery ?? 0)
     error = ''
   } finally {
     scanning = false
@@ -93,7 +133,7 @@ function stop() {
 function start() {
   stop()
   error = ''
-  const track = tracks[station.current]
+  const track = getTrack(station.current)
   if (!track) return
   station.started = true
   const path = track.path || join(temp, `${track.id}.wav`)
@@ -138,13 +178,13 @@ function start() {
       error = 'Playback failed. Check the file and the station’s audio output.'
       return
     }
-    station.next()
+    station.finish()
     start()
   })
 }
 function action({ action, id, value, key, version }) {
   if (version !== revision) throw Error('Library changed. Please try again.')
-  if (['add', 'select'].includes(action) && (!Number.isInteger(id) || !tracks[id]))
+  if (['add', 'select'].includes(action) && (!Number.isInteger(id) || !getTrack(id)))
     throw Error('Unknown track')
   switch (action) {
     case 'play':
@@ -193,6 +233,11 @@ function action({ action, id, value, key, version }) {
     }
     case 'auto':
       station.setAuto((settings.auto = !!value))
+      save()
+      break
+    case 'schedule':
+      station.schedule(value)
+      settings.bumperEvery = value
       save()
       break
     case 'volume':
@@ -251,19 +296,31 @@ const server = http.createServer(async (req, res) => {
         if (raw.length > 8192) throw Error('Request too long')
       }
       const body = JSON.parse(raw)
-      if (body.action === 'load') {
-        await load(body.value.trim())
+      if (body.action === 'load' || body.action === 'loadBumpers') {
+        await load(body.value.trim(), body.action === 'loadBumpers')
         save()
       } else action(body)
       return reply({})
     }
     if (route === '/state')
-      return reply({ revision, folder, scanning, playing, position, volume, error, ...station })
+      return reply({
+        revision,
+        folder,
+        bumperFolder,
+        bumperWarning,
+        scanning,
+        playing,
+        position,
+        volume,
+        error,
+        ...station,
+      })
     if (route === '/library') return reply(tracks.map(({ path, ...info }) => info))
+    if (route === '/bumpers') return reply(bumpers.map(({ path, ...info }) => info))
     if (route === '/cover' || route.startsWith('/icons/') || route === '/font.woff2')
       res.setHeader('Cache-Control', 'private, max-age=300')
     if (route === '/cover') {
-      const path = tracks[Number(url.searchParams.get('id'))]?.path
+      const path = getTrack(Number(url.searchParams.get('id')))?.path
       if (path) {
         const cover = selectCover((await parseFile(path)).common.picture)
         if (cover && /^image\/(jpeg|png|webp)$/i.test(cover.format))
@@ -286,6 +343,13 @@ try {
   await load(folder)
 } catch (e) {
   error = e.message
+}
+if (bumperFolder) {
+  try {
+    await load(bumperFolder, true)
+  } catch (e) {
+    bumperWarning = `Bumpers disabled: ${e.message}`
+  }
 }
 const host = process.env.HOST || '0.0.0.0'
 server.listen(Number(process.env.PORT || 3000), host, () => {
