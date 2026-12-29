@@ -204,8 +204,44 @@ function renderQueue() {
 function shade(input) {
   input.style.setProperty('--value', `${(100 * input.value) / (+input.max || 1)}%`)
 }
+const monitor = new Audio()
+monitor.volume = 0.7
+function stopListening() {
+  monitor.removeAttribute('src')
+  monitor.load()
+  $('#listen').textContent = 'Listen'
+}
+monitor.onended = stopListening
+monitor.onerror = () => {
+  stopListening()
+  toast('Cannot play the stream. Check the listener URL.')
+}
+$('#listen').onclick = async () => {
+  if (monitor.hasAttribute('src')) return stopListening()
+  monitor.src = state.stream.url
+  $('#listen').textContent = 'Stop listening'
+  try {
+    await monitor.play()
+  } catch (e) {
+    if (e.name !== 'AbortError' && monitor.hasAttribute('src')) monitor.onerror()
+  }
+}
+function setVolume(value) {
+  if (!state.stream) return run('volume', { value })
+  monitor.volume = value / 100
+  update({ ...state })
+}
 function update(next) {
   const old = state
+  const stream = next.stream
+  $('#stream').hidden = !stream
+  if (old.stream?.url !== stream?.url && monitor.hasAttribute('src')) stopListening()
+  if (stream) {
+    next.volume = Math.round(monitor.volume * 100)
+    $('#mount').href = $('#mount').textContent = stream.url
+    $('#connection').textContent = `Icecast: ${stream.status}`
+    $('#listen').disabled = stream.status !== 'Connected' && !monitor.hasAttribute('src')
+  }
   state = next
   const changed = old.revision !== next.revision
   const current = library[next.current]
@@ -235,8 +271,9 @@ function update(next) {
   $('[data-action="next"]').disabled = !next.queue.length
   $('[data-action="previous"]').disabled = !current && !next.history.length
   $('#seek').disabled = !next.started || !!next.error
-  $('#status').textContent = next.playing ? 'On air' : 'Off air'
-  $('#status').classList.toggle('live', next.playing)
+  const live = next.playing && (!stream || stream.status === 'Connected')
+  $('#status').textContent = live ? 'On air' : 'Off air'
+  $('#status').classList.toggle('live', live)
   $('#wave').classList.toggle('live-wave', next.playing)
   if (old.playing !== next.playing) {
     $('#play').dataset.action = next.playing ? 'pause' : 'play'
@@ -256,10 +293,10 @@ function update(next) {
     $('#mute').ariaLabel = next.volume ? 'Mute' : 'Unmute'
   }
   $('#elapsed').textContent = time(+$('#seek').value)
-  $('#error').hidden = !next.error && !next.scanning && !next.bumperWarning
+  $('#error').hidden = !next.error && !next.scanning && !next.bumperWarning && !stream?.warning
   $('#error').textContent = next.scanning
     ? 'Scanning audio folder…'
-    : next.error || next.bumperWarning
+    : next.error || stream?.warning || next.bumperWarning
 }
 async function refresh() {
   const ticket = ++request
@@ -340,14 +377,16 @@ $('#schedule').onsubmit = async (e) => {
 }
 $('#mute').onclick = () => {
   if (state.volume) unmute = state.volume
-  run('volume', { value: state.volume ? 0 : unmute })
+  setVolume(state.volume ? 0 : unmute)
 }
 for (const input of document.querySelectorAll('input[type=range]')) {
   input.oninput = () => {
     shade(input)
     if (input.id === 'seek') $('#elapsed').textContent = time(+input.value)
+    else if (state.stream) monitor.volume = +input.value / 100
   }
-  input.onchange = () => run(input.id, { value: +input.value })
+  input.onchange = () =>
+    input.id === 'volume' ? setVolume(+input.value) : run('seek', { value: +input.value })
 }
 for (const button of document.querySelectorAll('.settings'))
   button.onclick = () => {

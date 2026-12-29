@@ -48,6 +48,12 @@
           <input type="range" id="volume" aria-label="Volume" min="0" max="100" />
         </div>
       </section>
+      <section id="stream" aria-label="Icecast stream" hidden>
+        <button id="listen">Listen</button>
+        <span id="connection"></span>
+        <a id="mount" target="_blank" rel="noopener noreferrer"></a>
+        <small>Track info shows the station clock. Listeners may hear a delay. Volume affects this browser only.</small>
+      </section>
       <div id="error" role="alert" hidden></div>
       <div class="panels">
         <section>

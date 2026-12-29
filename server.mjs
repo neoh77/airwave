@@ -8,6 +8,21 @@ import { createInterface } from 'node:readline'
 import { parseFile, selectCover } from 'music-metadata'
 import { demos, render } from './demo.mjs'
 import { Station } from './station.mjs'
+import { Broadcast } from './stream.mjs'
+
+const broadcast = process.env.ICECAST_URL
+  ? new Broadcast(
+      process.env,
+      () => {
+        station.finish()
+        start()
+      },
+      (message) => {
+        stop()
+        error = message
+      },
+    )
+  : null
 
 const temp = mkdtempSync(join(tmpdir(), 'airwave-'))
 const config = process.env.AIRWAVE_CONFIG || '.airwave.json'
@@ -125,6 +140,7 @@ function send(...command) {
   player?.stdio[3].write(JSON.stringify({ command }) + '\n')
 }
 function stop() {
+  broadcast?.stopTrack()
   player?.kill()
   player = null
   playing = false
@@ -138,6 +154,11 @@ function start() {
   station.started = true
   const path = track.path || join(temp, `${track.id}.wav`)
   if (!track.path && !existsSync(path)) render(track, path)
+  if (broadcast) {
+    broadcast.play(path)
+    playing = true
+    return
+  }
   const child = (player = spawn(
     'mpv',
     [
@@ -188,7 +209,8 @@ function action({ action, id, value, key, version }) {
     throw Error('Unknown track')
   switch (action) {
     case 'play':
-      if (player) {
+      if (player || broadcast?.decoder) {
+        if (broadcast) broadcast.paused = false
         send('set_property', 'pause', false)
         playing = true
       } else {
@@ -201,6 +223,7 @@ function action({ action, id, value, key, version }) {
       }
       break
     case 'pause':
+      if (broadcast) broadcast.paused = true
       send('set_property', 'pause', true)
       playing = false
       break
@@ -241,13 +264,18 @@ function action({ action, id, value, key, version }) {
       save()
       break
     case 'volume':
+      if (broadcast) break
       if (!Number.isFinite(value)) break
       volume = Math.min(100, Math.max(0, value))
       send('set_property', 'volume', volume)
       save()
       break
     case 'seek':
-      if (Number.isFinite(value)) send('seek', value, 'absolute+exact')
+      if (!Number.isFinite(value) || value < 0) break
+      if (broadcast?.decoder) {
+        broadcast.play(broadcast.path, Math.min(value, getTrack(station.current).duration || value))
+        broadcast.paused = !playing
+      } else send('seek', value, 'absolute+exact')
       break
     default:
       throw Error('Unknown command')
@@ -267,7 +295,8 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+    "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'" +
+      (broadcast ? `; media-src ${broadcast.listener.origin}` : ''),
   )
   function reply(data, type = 'application/json', status = 200) {
     res.writeHead(status, { 'Content-Type': type })
@@ -310,7 +339,12 @@ const server = http.createServer(async (req, res) => {
         bumperWarning,
         scanning,
         playing,
-        position,
+        position: broadcast?.position ?? position,
+        stream: broadcast && {
+          url: broadcast.listener.href,
+          status: broadcast.status,
+          warning: broadcast.warning,
+        },
         volume,
         error,
         ...station,
@@ -365,6 +399,7 @@ server.listen(Number(process.env.PORT || 3000), host, () => {
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.on(signal, () => {
     stop()
+    broadcast?.close()
     rmSync(temp, { recursive: true, force: true })
     process.exit()
   })
