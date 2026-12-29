@@ -660,6 +660,12 @@ p {
 #review[hidden] {
   display: none;
 }
+#breakAudio {
+  width: 100%;
+}
+#previewBreak {
+  color: var(--mint);
+}
 #broadcastForm fieldset {
   border: 1px solid var(--edge);
   border-radius: 10px;

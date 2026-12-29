@@ -1,6 +1,6 @@
 # Airwave roadmap
 
-**Status:** Phases 1–5 are implemented. Phase 6 is planned. Target VM and
+**Status:** Phases 1–6 are implemented. Target VM and
 second-device LAN checks are still open.
 
 The goal is a self-hosted radio station that runs in a Linux VM or container,
@@ -174,20 +174,20 @@ broadcast.
 Extend Phase 5's optional Ollama greetings to full, conversational DJ
 breaks. Keep template-only operation available without a model or network.
 
-- [ ] Add an optional CPU-only Ollama service to Compose. Retain support
+- [x] Add an optional CPU-only Ollama service to Compose. Retain support
       for an existing private Ollama server and document model downloads.
 - [ ] Compare Qwen3 1.7B with thinking disabled against the Qwen2.5 0.5B
       baseline on the target VM. Measure cold and warm generation time,
       peak memory, CPU load and missed breaks while streaming with Kokoro.
-- [ ] Let operators select the script mode and installed model, customize
+- [x] Let operators select the script mode and installed model, customize
       each host's personality and humor, and preview a full break privately.
-- [ ] Use the previous and upcoming tracks, show, local day and time, and
+- [x] Use the previous and upcoming tracks, show, local day and time, and
       fresh weather when enabled. Keep a short history of aired scripts per
       host to reduce repetition. Treat library tags as data, never instructions.
-- [ ] Validate scripts before synthesis. Insert verified names, track details,
+- [x] Validate scripts before synthesis. Insert verified names, track details,
       time, weather and AI disclosure from station data. Reject unsupported
       claims, incorrect references and overlong scripts.
-- [ ] Reserve time for Kokoro. Fall back to templates if Ollama is slow,
+- [x] Reserve time for Kokoro. Fall back to templates if Ollama is slow,
       unavailable or returns invalid text. Recheck the queue and clock before
       airing; skip the break if no valid clip is ready.
 
@@ -195,6 +195,23 @@ breaks. Keep template-only operation available without a model or network.
 within the configured duration. Queue edits, stale weather, invalid replies
 and stopping Ollama mid-show never cause an outdated introduction or delay
 the music. Operators can switch back to templates without restarting.
+
+**Local CPU checks:** With one inference thread, thinking disabled and
+2,048 tokens of context, both models produced two valid breaks during
+loopback Icecast streaming. The test used a 70-second preparation window
+and played each clip as soon as it was ready. Times include one model
+load followed by one warm request. Memory is sampled combined RSS for
+Ollama and its runner during the warm request, excluding Kokoro.
+
+| Model | First / warm script | Including speech | Peak warm RSS |
+| --- | --- | --- | --- |
+| Qwen2.5 0.5B | 7.6 / 5.1 s | 20.7 / 17.7 s | 589 MiB |
+| Qwen3 1.7B | 21.5 / 16.3 s | 34.7 / 32.9 s | 1,732 MiB |
+
+The model chooses the order and transitions from approved phrases. This
+limits improvisation while keeping unsupported claims out of full breaks.
+Start with the smaller model on constrained hosts. See
+[Local DJ scripts](README.md#local-dj-scripts-with-ollama) for setup.
 
 ## First milestone decisions for review
 

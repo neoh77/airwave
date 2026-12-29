@@ -13,6 +13,7 @@ import { VoiceCache, voices, migrateHosts } from './voice.mjs'
 import { Presenter } from './presenter.mjs'
 import { showAt, studioSettings, studioDefaults } from './studio.mjs'
 import { Audience } from './audience.mjs'
+import { installed } from './scripts.mjs'
 
 const broadcast = process.env.ICECAST_URL ? new Broadcast(process.env, finish, failed) : null
 
@@ -353,7 +354,7 @@ function action({ action, id, value, key, version }) {
       const studio = studioSettings(value)
       if (studio.requests && !requestPort)
         throw Error('Set REQUEST_PORT to enable listener requests.')
-      if (studio.ollama && !process.env.OLLAMA_URL)
+      if (studio.mode !== 'template' && !process.env.OLLAMA_URL)
         throw Error('Set OLLAMA_URL to use local scripts.')
       if (!studio.requests) audience.pending = []
       presenter.job = null
@@ -433,6 +434,19 @@ const server = http.createServer(async (req, res) => {
         if (raw.length > 8192) throw Error('Request too long')
       }
       const body = JSON.parse(raw)
+      if (route === '/break-preview') {
+        const studio = studioSettings(body.value)
+        const show = body.shift === -1 ? null : studio.shows[body.shift]
+        if (body.shift !== -1 && !show) throw Error('Choose a presenter.')
+        return reply(
+          await presenter.preview(
+            studio,
+            tracks[station.current],
+            tracks[station.queue[0]?.id],
+            show,
+          ),
+        )
+      }
       if (route === '/preview') {
         const { wav, cached } = await voiceCache.clip(body, approved)
         res.setHeader('X-Voice-Cache', cached ? 'hit' : 'miss')
@@ -468,6 +482,7 @@ const server = http.createServer(async (req, res) => {
       } else action(body)
       return reply({})
     }
+    if (route === '/models') return reply(await installed())
     if (route === '/state')
       return reply({
         revision,

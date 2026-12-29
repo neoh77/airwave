@@ -481,8 +481,54 @@ function addShift(show = {}) {
   for (const field of row.querySelectorAll('[name]')) {
     if (show[field.name]) field.value = show[field.name]
   }
-  row.querySelector('button').onclick = () => row.remove()
+  row.querySelector('button').onclick = () => {
+    row.remove()
+    previewHosts()
+  }
   $('#shifts').append(row)
+  previewHosts()
+}
+function previewHosts() {
+  const host = $('#previewHost')
+  const selected = host.value
+  host.replaceChildren(new Option(state.presenter.config.name + ' · Default', '-1'))
+  document.querySelectorAll('#shifts .shift').forEach((row, i) => {
+    host.add(new Option(row.querySelector('[name=name]').value || `Show ${i + 1}`, String(i)))
+  })
+  if (selected && Number(selected) < host.options.length - 1) host.value = selected
+}
+$('#shifts').onchange = previewHosts
+let modelRequest
+async function loadModels() {
+  const { mode, model } = broadcastForm.elements
+  const saved = state.studio.model
+  model.replaceChildren(new Option('Server default', ''))
+  if (saved) model.add(new Option(saved, saved))
+  model.value = saved
+  for (const option of mode.options)
+    option.disabled = option.value !== 'template' && !state.ollamaAvailable
+  mode.onchange = () => {
+    model.disabled = mode.value === 'template'
+  }
+  mode.onchange()
+  const help = $('#ollamaHelp')
+  help.textContent = state.ollamaAvailable
+    ? 'Checking Ollama…'
+    : 'Set OLLAMA_URL to connect a local model.'
+  if (!state.ollamaAvailable) return
+  const token = (modelRequest = Symbol())
+  try {
+    const res = await fetch('/models')
+    if (!res.ok) throw Error()
+    const names = await res.json()
+    if (token !== modelRequest) return
+    for (const name of names) if (name !== saved) model.add(new Option(name, name))
+    help.textContent = names.length
+      ? 'Full breaks send song and host details to Ollama for phrasing. Allow 20–30 seconds of speech.'
+      : 'No models installed. Airwave will use templates.'
+  } catch {
+    if (token === modelRequest) help.textContent = 'Ollama unavailable. Airwave will use templates.'
+  }
 }
 $('#addShift').onclick = () => addShift()
 $('#openBroadcast').onclick = () => {
@@ -505,16 +551,14 @@ $('#openBroadcast').onclick = () => {
     `Times in ${state.presenter.config.timezone}. Shows change the host during playback. Enable AI presenter for speech.`
   $('#addShift').disabled = !state.presenter.available
   for (const show of state.studio.shows) addShift(show)
-  fields.ollama.disabled = !state.ollamaAvailable && !state.studio.ollama
-  $('#ollamaHelp').textContent = state.ollamaAvailable
-    ? 'Generated greetings air without review.'
-    : 'Set OLLAMA_URL to connect a local model.'
+  previewHosts()
+  loadModels()
+  $('#previewBreak').disabled = !state.presenter.available
   $('#broadcastError').textContent = ''
   $('#broadcastDialog').showModal()
 }
 $('#closeBroadcast').onclick = () => $('#broadcastDialog').close()
-broadcastForm.onsubmit = async (event) => {
-  event.preventDefault()
+function broadcastValue() {
   const value = {}
   for (const key of Object.keys(state.studio)) {
     if (key === 'shows') continue
@@ -529,6 +573,52 @@ broadcastForm.onsubmit = async (event) => {
   value.shows = Array.from(document.querySelectorAll('#shifts .shift'), (row) =>
     Object.fromEntries(Array.from(row.querySelectorAll('[name]'), (f) => [f.name, f.value])),
   )
+  return value
+}
+let previewRequest
+function clearBreak() {
+  previewRequest = null
+  $('#breakStatus').textContent = ''
+  const audio = $('#breakAudio')
+  audio.hidden = true
+  if (audio.hasAttribute('src')) {
+    audio.pause()
+    URL.revokeObjectURL(audio.src)
+    audio.removeAttribute('src')
+    audio.load()
+  }
+  $('#previewBreak').disabled = !state.presenter.available
+}
+$('#broadcastDialog').onclose = clearBreak
+broadcastForm.oninput = clearBreak
+$('#previewBreak').onclick = async () => {
+  if (!broadcastForm.reportValidity()) return
+  clearBreak()
+  const token = (previewRequest = Symbol())
+  $('#previewBreak').disabled = true
+  $('#breakStatus').textContent = 'Preparing a private preview…'
+  try {
+    const response = await fetch('/break-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: broadcastValue(), shift: Number($('#previewHost').value) }),
+    })
+    const result = await response.json()
+    if (token !== previewRequest) return
+    if (!response.ok) throw Error(result.error)
+    const bytes = Uint8Array.from(atob(result.audio), (c) => c.charCodeAt(0))
+    $('#breakAudio').src = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
+    $('#breakAudio').hidden = false
+    $('#breakStatus').textContent = `${result.source}: ${result.text}`
+  } catch (e) {
+    if (token === previewRequest) $('#breakStatus').textContent = e.message
+  } finally {
+    if (token === previewRequest) $('#previewBreak').disabled = false
+  }
+}
+broadcastForm.onsubmit = async (event) => {
+  event.preventDefault()
+  const value = broadcastValue()
   try {
     await command('studio', { value })
     $('#broadcastDialog').close()

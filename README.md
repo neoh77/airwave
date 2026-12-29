@@ -190,15 +190,51 @@ time is short. Music and template announcements can run offline.
   omitted. The free endpoint is for non-commercial use. Review the
   [terms and attribution requirements](https://open-meteo.com/en/terms)
   before broadcasting and credit Open-Meteo where listeners access the show.
-- **Ollama** can supply a short opening greeting. On a private Ollama
-  server, run `ollama pull qwen2.5:0.5b`. Set `OLLAMA_URL` to an HTTP
-  origin reachable from Airwave, optionally change `OLLAMA_MODEL`, then
-  recreate Airwave. Container `localhost` points to the container itself.
-  Ollama is not bundled or exposed by Compose. Only the personality and
-  greeting prompt are sent. Generated text airs without editorial review.
-  Airwave ignores replies that time out after six seconds or fail basic
-  length and formatting checks. Track names, station ID and time always
-  use templates.
+
+### Local DJ scripts with Ollama
+
+Templates are the default. To run the optional CPU service, set these in `.env`:
+
+```dotenv
+COMPOSE_PROFILES=ollama
+OLLAMA_URL=http://ollama:11434
+OLLAMA_MODEL=qwen3:1.7b
+```
+
+```sh
+docker compose up -d ollama
+docker compose exec ollama ollama pull qwen3:1.7b
+docker compose up -d --build
+```
+
+Models persist in the `models` volume. The service publishes no host port.
+For a smaller model, pull `qwen2.5:0.5b` and choose it on the dashboard.
+To use an existing private server, omit `COMPOSE_PROFILES` and set
+`OLLAMA_URL` to its reachable HTTP origin. Container `localhost` refers
+to Airwave itself. Use a trusted endpoint with `/api/tags` and structured
+`/api/generate` support. Airwave never downloads a model automatically.
+
+1. In **AI presenter**, save a voice, personality, humor and a 20–30 second
+   limit. Daily shows can override the personality and humor.
+2. In **Broadcast settings → Presenter scripts**, choose a mode and installed
+   model. **Ollama greeting** adds a short, unreviewed opening to a template.
+   **Ollama full break** lets the model arrange the introduction and choose
+   approved phrases for the previous track, transition and upcoming track.
+   Airwave inserts the actual data and AI disclosure. Only full mode sends
+   song descriptions, host details, show, local day/time, optional fresh
+   weather and recent phrase choices to Ollama. Check tags before airing.
+3. With a current and upcoming song, choose a preview host and click
+   **Preview break privately**. This uses the saved AI presenter settings,
+   unsaved broadcast options and current clock. Play the result in the
+   dialog. Preview shares Kokoro with live breaks; try it before going live.
+4. Save the broadcast settings and enable automatic announcements. Select
+   **Templates** and save at any time to stop using Ollama.
+
+Full mode excludes the last three aired bridges for each host name and
+voice. History resets on restart. Ollama gets at most 45 seconds (six
+for greetings), leaving at least 12 seconds for synthesis. Short tracks,
+unavailable models, invalid output and scripts over budget use templates.
+The presenter skips late, stale or overlong audio without delaying music.
 
 ## Test
 

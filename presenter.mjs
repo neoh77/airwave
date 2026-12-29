@@ -1,12 +1,14 @@
 import { writeFile } from 'node:fs/promises'
 import { voices } from './voice.mjs'
 import { Weather, greeting, showAt, studioDefaults } from './studio.mjs'
+import { composeBreak } from './scripts.mjs'
 
 export const defaults = {
   enabled: false,
   name: 'Alex',
   station: 'Airwave',
   personality: 'relaxed',
+  humor: 'off',
   voice: 'am_michael',
   every: 3,
   seconds: 15,
@@ -30,6 +32,8 @@ const styles = {
 }
 
 export function configuration(value) {
+  const { humor = 'off' } = value
+  if (!['off', 'playful'].includes(humor)) throw Error('Invalid humor setting.')
   const { enabled, name, station, personality, voice, every, seconds, time, timezone } = value
   if (![name, station].every((s) => typeof s === 'string' && s.trim() && s.length <= 32))
     throw Error('Enter a presenter and station name, up to 32 characters each.')
@@ -61,6 +65,7 @@ export function configuration(value) {
     name: name.trim(),
     station: station.trim(),
     personality,
+    humor,
     voice,
     every,
     seconds,
@@ -79,7 +84,7 @@ function describe(track) {
   return known && artist.length <= 40 ? `${title} by ${artist}` : title
 }
 
-export function announcement(config, previous, next, end, variant) {
+export function announcement(config, previous, next, end, variant, plan = null) {
   const [back, forward] = styles[config.personality][variant % 2]
   const station =
     variant % 2
@@ -99,6 +104,17 @@ export function announcement(config, previous, next, end, variant) {
     .join(' ')
   const from = describe(previous)
   const to = describe(next)
+  if (plan) {
+    if (!from || !to) return ''
+    const last = `${plan.back} ${from}.`
+    const parts =
+      plan.order === 'track first'
+        ? [last, intro, plan.bridge]
+        : plan.order === 'welcome first'
+          ? [plan.bridge, intro, last]
+          : [intro, last, plan.bridge]
+    return [...parts, `${plan.next} ${to}.`].join(' ')
+  }
   // Prefer the next song when there isn't room for both titles.
   const outro = from && `${back} ${from}.`
   const upcoming = to && `${forward} ${to}.`
@@ -119,13 +135,22 @@ export function announcement(config, previous, next, end, variant) {
 // The player never awaits synthesis. Only a finished clip for this exact
 // transition can be claimed at EOF. Each start invalidates the old job.
 export class Presenter {
+  history = new Map()
+  compose = composeBreak
   studio = studioDefaults
   weather = new Weather()
   completed = 0
   variant = 0
   busy = false
   live = null
-  job = null
+  #job = null
+  get job() {
+    return this.#job
+  }
+  set job(value) {
+    this.#job?.controller.abort()
+    this.#job = value
+  }
   notice = ''
 
   constructor(config, worker, path) {
@@ -157,6 +182,99 @@ export class Presenter {
     )
   }
 
+  async draft(config, studio, previous, next, end, remaining, signal) {
+    const start = Date.now()
+    const fits = (text) => text.length <= 240 && text.split(/\s+/).length <= config.seconds * 2.25
+    const fallback = announcement(config, previous, next, end, this.variant)
+    const draft = {
+      text: fallback,
+      source: studio.mode === 'template' ? 'Template' : 'Template fallback',
+    }
+    if (!Number.isFinite(remaining) || remaining <= 12000) return draft
+    const weather = studio.weather && (await this.weather.report(studio, end).catch(() => null))
+    if (
+      weather &&
+      weather.expires > end + config.seconds * 1000 &&
+      fits(`${fallback} ${weather.text}`)
+    ) {
+      draft.text += ` ${weather.text}`
+      draft.expires = weather.expires
+    }
+    // Budget for synthesis even on a CPU slower than real time.
+    const timeout = Math.floor(
+      Math.min(45000, remaining - (Date.now() - start) - Math.max(12000, config.seconds * 1250)),
+    )
+    if (timeout < 1000 || signal?.aborted) return draft
+    if (studio.mode === 'greeting') {
+      const hello = await greeting(
+        config.personality,
+        { ...process.env, OLLAMA_MODEL: studio.model || process.env.OLLAMA_MODEL },
+        Math.min(timeout, 6000),
+      ).catch(() => '')
+      if (hello && fits(`${hello} ${draft.text}`))
+        return { ...draft, text: `${hello} ${draft.text}`, source: 'Ollama greeting' }
+    }
+    if (studio.mode !== 'full') return draft
+    const host = JSON.stringify([config.name, config.voice])
+    const context = {
+      host: config.name,
+      personality: config.personality,
+      humor: config.humor,
+      show: config.show,
+      previous: describe(previous),
+      next: describe(next),
+      local: new Intl.DateTimeFormat('en-US', {
+        timeZone: config.timezone,
+        weekday: 'long',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(end),
+      weather: draft.expires ? weather.text : undefined,
+    }
+    const plan = await this.compose(
+      context,
+      this.history.get(host) || [],
+      studio.model,
+      timeout,
+      process.env,
+      signal,
+    ).catch(() => null)
+    if (!plan) return draft
+    let text = announcement(config, previous, next, end, this.variant, plan)
+    if (!text) return draft
+    if (draft.expires) text += ` ${weather.text}`
+    return fits(text) ? { ...draft, text, source: 'Ollama full break', plan, host } : draft
+  }
+
+  host(config, show) {
+    return show
+      ? {
+          ...config,
+          name: show.name,
+          voice: show.voice,
+          show: show.title,
+          personality: show.personality || config.personality,
+          humor: show.humor || config.humor,
+        }
+      : config
+  }
+
+  async preview(studio, previous, next, show) {
+    if (this.busy || this.worker.busy)
+      throw Error('Presenter busy. Try again after the current announcement is ready.')
+    if (!previous || !next) throw Error('Queue two songs for a preview.')
+    const config = this.host(this.config, show)
+    const draft = await this.draft(config, studio, previous, next, Date.now(), 90000)
+    if (this.busy) throw Error('A live break is being prepared. Try again shortly.')
+    const { wav, duration } = await this.worker.render({
+      text: draft.text,
+      voice: config.voice,
+      speed: 1,
+    })
+    if (duration > config.seconds) throw Error('Preview exceeds the presenter duration limit.')
+    return { text: draft.text, source: draft.source, audio: wav.toString('base64') }
+  }
+
   async prepare(station, tracks, position, now = Date.now()) {
     if (!this.eligible(station)) {
       this.job = null
@@ -173,28 +291,29 @@ export class Presenter {
     if (this.job?.next === next && this.job.minute === minute && this.job.show === show) return
     this.job = null
     if (this.busy || this.worker.busy) return
-    const config = { ...this.config, time: minute !== null }
-    if (show) Object.assign(config, { name: show.name, voice: show.voice, show: show.title })
-    const text = announcement(config, previous, tracks[next.id], end, this.variant)
-    const job = (this.job = { next, minute, show, text, status: 'Generating' })
+    const config = this.host({ ...this.config, time: minute !== null }, show)
+    const job = (this.job = {
+      next,
+      minute,
+      show,
+      status: 'Generating',
+      controller: new AbortController(),
+    })
     this.busy = true
     try {
-      if ((this.studio.weather || this.studio.ollama) && end - now > 12000) {
-        const [weather, hello] = await Promise.all([
-          this.studio.weather && this.weather.report(this.studio, end).catch(() => null),
-          this.studio.ollama && greeting(config.personality).catch(() => ''),
-        ])
-        if (this.job !== job) return
-        const fresh = weather && weather.expires > end + config.seconds * 1000
-        for (const line of [fresh && weather.text, hello]) {
-          if (!line) continue
-          const candidate = line === hello ? `${line} ${job.text}` : `${job.text} ${line}`
-          if (candidate.length > 240 || candidate.split(/\s+/).length > config.seconds * 2.25)
-            continue
-          job.text = candidate
-          if (line === weather?.text) job.expires = weather.expires
-        }
-      }
+      Object.assign(
+        job,
+        await this.draft(
+          config,
+          this.studio,
+          previous,
+          tracks[next.id],
+          end,
+          end - now,
+          job.controller.signal,
+        ),
+      )
+      if (this.job !== job) return
       const { wav, duration } = await this.worker.render({
         text: job.text,
         voice: config.voice,
@@ -207,7 +326,7 @@ export class Presenter {
       }
       await writeFile(this.path, wav, { mode: 0o600 })
       job.clip = { path: this.path, duration, text: job.text, name: config.name }
-      job.status = 'Ready'
+      job.status = job.source === 'Template' ? 'Ready' : `Ready · ${job.source}`
     } catch {
       job.status = 'Speech unavailable — skipping'
     } finally {
@@ -236,6 +355,12 @@ export class Presenter {
       return
     }
     this.reset()
+    if (job.plan) {
+      const recent = this.history.get(job.host) || []
+      this.history.delete(job.host)
+      this.history.set(job.host, [job.plan, ...recent.slice(0, 2)])
+      if (this.history.size > 32) this.history.delete(this.history.keys().next().value)
+    }
     this.variant++
     return job.clip
   }

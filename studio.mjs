@@ -1,4 +1,5 @@
 import { voices } from './voice.mjs'
+import { scriptSettings } from './scripts.mjs'
 
 export const studioDefaults = {
   crossfade: 0,
@@ -9,11 +10,13 @@ export const studioDefaults = {
   latitude: 0,
   longitude: 0,
   unit: 'C',
-  ollama: false,
+  mode: 'template',
+  model: '',
   shows: [],
 }
 
 export function studioSettings(input) {
+  input = { ...input, ...scriptSettings(input) }
   const result = {}
   for (const key of Object.keys(studioDefaults)) {
     const value = input[key]
@@ -30,24 +33,36 @@ export function studioSettings(input) {
   if (!Array.isArray(result.shows) || result.shows.length > 12)
     throw Error('Schedule up to 12 daily shows.')
   const times = new Set()
-  result.shows = result.shows.map(({ title, name, voice, start, end }) => {
-    const valid = (t) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)
-    if (
-      !valid(start) ||
-      !valid(end) ||
-      start === end ||
-      typeof voice !== 'string' ||
-      !Object.hasOwn(voices, voice) ||
-      ![name, title].every((s) => typeof s === 'string' && s.trim() && s.length <= 32)
-    )
-      throw Error('Enter a show title, host, voice and different start and end times.')
-    const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
-    for (let i = minutes(start); i !== minutes(end); i = (i + 1) % 1440) {
-      if (times.has(i)) throw Error('Scheduled shows cannot overlap.')
-      times.add(i)
-    }
-    return { title: title.trim(), name: name.trim(), voice, start, end }
-  })
+  result.shows = result.shows.map(
+    ({ title, name, voice, start, end, personality = '', humor = '' }) => {
+      const valid = (t) => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t)
+      if (
+        !valid(start) ||
+        !valid(end) ||
+        start === end ||
+        typeof voice !== 'string' ||
+        !Object.hasOwn(voices, voice) ||
+        !['', 'relaxed', 'mellow', 'lively'].includes(personality) ||
+        !['', 'off', 'playful'].includes(humor) ||
+        ![name, title].every((s) => typeof s === 'string' && s.trim() && s.length <= 32)
+      )
+        throw Error('Enter a show title, host, voice and different start and end times.')
+      const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
+      for (let i = minutes(start); i !== minutes(end); i = (i + 1) % 1440) {
+        if (times.has(i)) throw Error('Scheduled shows cannot overlap.')
+        times.add(i)
+      }
+      return {
+        title: title.trim(),
+        name: name.trim(),
+        voice,
+        start,
+        end,
+        ...(personality && { personality }),
+        ...(humor && { humor }),
+      }
+    },
+  )
   return result
 }
 
@@ -113,15 +128,16 @@ export class Weather {
 
 // Only generate a greeting. Station identity, time and track names always
 // come from the template. A slow or malformed reply contributes no text.
-export async function greeting(personality, env = process.env) {
+export async function greeting(personality, env = process.env, timeout = 6000) {
   if (!env.OLLAMA_URL) return ''
   const res = await fetch(new URL('/api/generate', env.OLLAMA_URL), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(6000),
+    signal: AbortSignal.timeout(timeout),
     body: JSON.stringify({
       model: env.OLLAMA_MODEL || 'qwen2.5:0.5b',
       stream: false,
+      think: false,
       prompt: `Write one short welcoming sentence for a ${personality} radio show. Maximum 8 words. No names, numbers, facts, or quotes.`,
       options: { num_thread: 1, num_ctx: 1024, num_predict: 24 },
     }),
