@@ -1,7 +1,7 @@
 # Airwave roadmap
 
-**Status:** Phases 1–5 are implemented. Target VM and second-device LAN
-checks are still open.
+**Status:** Phases 1–5 are implemented. Phase 6 is planned. Target VM and
+second-device LAN checks are still open.
 
 The goal is a self-hosted radio station that runs in a Linux VM or container,
 streams over the network, and can introduce songs with a locally generated
@@ -168,6 +168,33 @@ continued after the voice ended. A separate transition between two
 three-second tones started the second track around 2.2 seconds with a
 one-second crossfade setting. Ollama was evaluated independently of the
 broadcast.
+
+## Phase 6 — Intelligent AI presenters
+
+Extend Phase 5's optional Ollama greetings to full, conversational DJ
+breaks. Keep template-only operation available without a model or network.
+
+- [ ] Add an optional CPU-only Ollama service to Compose. Retain support
+      for an existing private Ollama server and document model downloads.
+- [ ] Compare Qwen3 1.7B with thinking disabled against the Qwen2.5 0.5B
+      baseline on the target VM. Measure cold and warm generation time,
+      peak memory, CPU load and missed breaks while streaming with Kokoro.
+- [ ] Let operators select the script mode and installed model, customize
+      each host's personality and humor, and preview a full break privately.
+- [ ] Use the previous and upcoming tracks, show, local day and time, and
+      fresh weather when enabled. Keep a short history of aired scripts per
+      host to reduce repetition. Treat library tags as data, never instructions.
+- [ ] Validate scripts before synthesis. Insert verified names, track details,
+      time, weather and AI disclosure from station data. Reject unsupported
+      claims, incorrect references and overlong scripts.
+- [ ] Reserve time for Kokoro. Fall back to templates if Ollama is slow,
+      unavailable or returns invalid text. Recheck the queue and clock before
+      airing; skip the break if no valid clip is ready.
+
+**Done when:** A CPU-only test show produces varied, accurate introductions
+within the configured duration. Queue edits, stale weather, invalid replies
+and stopping Ollama mid-show never cause an outdated introduction or delay
+the music. Operators can switch back to templates without restarting.
 
 ## First milestone decisions for review
 
