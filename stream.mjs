@@ -5,6 +5,19 @@ const pcm = ['-f', 's16le', '-ar', '44100', '-ac', '2']
 const bytesPerSecond = 44100 * 4
 const silence = Buffer.alloc(bytesPerSecond / 50) // 20 ms
 
+// Interpolate per stereo frame so gain changes don't click at packet boundaries.
+export function blend(outgoing, incoming, elapsed, length) {
+  const mixed = Buffer.from(incoming)
+  for (let i = 0; i < Math.min(outgoing.length, incoming.length); i += 2) {
+    const gain = Math.min(1, (elapsed + (i & ~3)) / length)
+    mixed.writeInt16LE(
+      Math.round(outgoing.readInt16LE(i) * (1 - gain) + incoming.readInt16LE(i) * gain),
+      i,
+    )
+  }
+  return mixed
+}
+
 function ffmpeg(args, input = 'ignore') {
   return spawn('ffmpeg', ['-nostdin', '-loglevel', 'error', ...args, 'pipe:1'], {
     stdio: [input, 'pipe', 'inherit'],
@@ -43,21 +56,28 @@ export class Broadcast {
     this.onFailure = onFailure
   }
 
-  play(path, offset = 0) {
+  play(path, offset = 0, speech = null) {
     this.stopTrack()
     this.path = path
     this.position = offset
-    const child = (this.decoder = ffmpeg([
-      '-ss',
-      String(offset),
-      '-i',
-      path,
-      '-map',
-      '0:a:0',
-      ...pcm,
-    ]))
+    const mix = speech
+      ? [
+          '-i',
+          speech.path,
+          '-filter_complex',
+          `[0:a:0]volume='0.16+0.84*clip((t-${speech.duration})/0.8,0,1)':eval=frame[bed];` +
+            '[bed][1:a:0]amix=inputs=2:duration=first:normalize=0[mix]',
+          '-map',
+          '[mix]',
+        ]
+      : ['-map', '0:a:0']
+    const child = (this.decoder = ffmpeg(['-ss', String(offset), '-i', path, ...mix, ...pcm]))
     const fail = () => {
-      if (child === this.decoder) this.onFailure('Cannot decode track. Check FFmpeg and the file.')
+      if (child !== this.decoder) return
+      if (speech) {
+        this.onMixEnd?.()
+        this.play(path, this.position)
+      } else this.onFailure('Cannot decode track. Check FFmpeg and the file.')
     }
     child.on('error', fail)
     child.stdout.on('error', fail)
@@ -74,11 +94,53 @@ export class Broadcast {
   }
 
   stopTrack() {
+    this.ahead = []
+    this.fade = null
     this.decoder?.kill('SIGKILL')
     this.decoder?.stdout.destroy()
     this.decoder = null
     this.position = 0
     this.paused = false
+  }
+
+  // Read ahead to actual decoder EOF. Only commit the next queue entry when
+  // the overlap starts; a last-second bumper or voice break can still win.
+  frame(child) {
+    const seconds = this.fadeSeconds?.() || 0
+    const frames = seconds * 50
+    while (this.ahead.length <= frames) {
+      const data = child.stdout.read(silence.length)
+      if (!data) break
+      this.ahead.push(data)
+    }
+    const ended = child.stdout.readableEnded && child.exitCode === 0
+    if (ended && !this.ahead.length) {
+      this.onEnd()
+      return
+    }
+    if (ended && frames && !this.fade && this.ahead.length <= frames && this.position >= seconds) {
+      const tail = this.ahead
+      this.onEnd()
+      const first = tail.shift()
+      this.fade = { tail, length: tail.reduce((n, b) => n + b.length, 0), elapsed: 0 }
+      return first
+    }
+    const chunk = this.ahead.shift()
+    if (chunk) this.position += chunk.length / bytesPerSecond
+    if (!this.fade) return chunk
+    if (!chunk) {
+      const part = this.fade.tail.shift()
+      if (part) this.fade.length -= part.length
+      return part
+    }
+    const outgoing = this.fade.tail.shift()
+    if (!outgoing) {
+      this.fade = null
+      return chunk
+    }
+    const result = blend(outgoing, chunk, this.fade.elapsed, this.fade.length)
+    this.fade.elapsed += outgoing.length
+    return result
   }
 
   tick() {
@@ -89,9 +151,7 @@ export class Broadcast {
     const child = this.decoder
     let chunk
     if (child && !this.paused) {
-      chunk = child.stdout.read(silence.length)
-      if (chunk) this.position += chunk.length / bytesPerSecond
-      else if (child.stdout.readableEnded && child.exitCode === 0) this.onEnd()
+      chunk = this.frame(child)
     }
     input.write(chunk || silence)
   }
@@ -108,6 +168,7 @@ export class Broadcast {
       if (this.request !== req) return
       this.disconnect()
       this.status = 'Retrying'
+      if (!this.warning) console.warn(reason, 'Retrying every 3 seconds.')
       this.warning = `${reason} Retrying in 3 seconds.`
       this.retry = setTimeout(() => this.connect(), 3000)
     }
@@ -141,6 +202,7 @@ export class Broadcast {
       encoder.stdout.on('error', failed)
       encoder.stdout.once('data', () => {
         if (this.request !== req) return
+        console.error('Publishing to Icecast.')
         this.warning = ''
         this.status = 'Connected'
       })

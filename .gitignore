@@ -1,2 +1,8 @@
 node_modules/
 .airwave.json
+.airwave-voice/
+.env
+/station-backup.json
+/voice-backup.tar
+/music/
+/bumpers/

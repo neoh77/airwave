@@ -1,7 +1,7 @@
 # Airwave roadmap
 
-**Status:** Phase 1 implemented and tested on one host. A second-device
-LAN check is still open. Phases 2–5 are planned.
+**Status:** Phases 1–5 are implemented. Target VM and second-device LAN
+checks are still open.
 
 The goal is a self-hosted radio station that runs in a Linux VM or container,
 streams over the network, and can introduce songs with a locally generated
@@ -66,16 +66,29 @@ local playback tests pass.
 
 ## Phase 2 — Docker deployment
 
-Develop the Compose setup alongside the streaming prototype so the first
-milestone is tested in its intended environment.
+See the [Compose deployment guide](README.md#run-with-docker-compose-headless).
 
-- [ ] Package Airwave, the selected audio engine and Icecast with Docker Compose.
-- [ ] Mount music and bumper folders read-only. Persist station settings in
+- [x] Package Airwave, the selected audio engine and Icecast with Docker Compose.
+- [x] Mount music and bumper folders read-only. Persist station settings in
       a writable volume and document paths as seen inside the containers.
-- [ ] Provide example configuration for ports, credentials and output mode.
+- [x] Provide example configuration for ports, credentials and output mode.
       Keep secrets out of version control and restrict management access.
-- [ ] Add health checks, restart policies and startup diagnostics.
-- [ ] Document installation, listening, upgrades and recovery on a Linux VM.
+- [x] Add health checks, restart policies and startup diagnostics.
+- [x] Document installation, listening, upgrades and recovery on a Linux VM.
+- [ ] Repeat deployment on a clean VM with a listener on a separate device.
+
+**Local verification:** Both services passed their health checks under
+rootless Docker. Recreating both containers retained the library paths and
+bumper interval, and playback waited for Play. With one local listener and
+short test tones, 12 Docker stats samples over 24 seconds gave these medians:
+
+| Service | CPU (100% = one core) | Memory |
+| --- | ---: | ---: |
+| Airwave including FFmpeg | 12.8% | 34.4 MiB |
+| Icecast | 0.25% | 4.4 MiB |
+
+These numbers describe a short playback test. Repeat with a full library
+and longer stream before choosing VM limits.
 
 **Done when:** After configuration, `docker compose up -d` starts a headless
 station on a clean VM. An operator can start playback from the dashboard,
@@ -84,27 +97,43 @@ CPU and memory use during a sustained stream.
 
 ## Phase 3 — AI voice generation
 
-- [ ] Evaluate a CPU-only Kokoro service with ONNX Runtime. Check model and
+- [x] Evaluate a CPU-only Kokoro service with ONNX Runtime. Check model and
       voice licenses for the intended broadcast use.
-- [ ] Add voice selection, speed controls and a private preview in the dashboard.
-- [ ] Render station IDs from operator-written text, cache the audio and
+- [x] Add voice selection, speed controls and a private preview in the dashboard.
+- [x] Render station IDs from operator-written text, cache the audio and
       make approved clips available to the existing bumper scheduler.
-- [ ] Limit CPU threads and concurrent jobs. Measure generation time and
-      memory use while streaming on the target VM.
-- [ ] Document how listeners are informed that the presenter is AI-generated.
+- [x] Limit CPU threads and concurrent jobs.
+- [ ] Repeat generation and memory measurements on the target VM.
+- [x] Document how listeners are informed that the presenter is AI-generated.
+
+**Local verification:** On rootless Docker while streaming, the single-thread
+Kokoro INT8 worker rendered 4.05 seconds of speech in 6.91 seconds and 6.78
+seconds in 9.33 seconds. Docker reported about one core during synthesis
+and up to 340 MiB for the worker in the longer test. Chromium verified
+preview, approval, scheduling and cache reuse. After stopping Kokoro and
+recreating Airwave, the approved clip still played between songs and its
+preview came from disk. See [AI station IDs](README.md#ai-station-ids).
 
 **Done when:** An operator can preview and schedule a station ID, replay
 it from cache and keep broadcasting if the voice service goes offline.
 
 ## Phase 4 — Automated DJ
 
-- [ ] Start with varied script templates using the previous song, next
+- [x] Start with varied script templates using the previous song, next
       song, station name and local time. Handle missing metadata gracefully.
-- [ ] Configure presenter name, personality, voice, frequency and maximum
+- [x] Configure presenter name, personality, voice, frequency and maximum
       announcement length.
-- [ ] Generate speech during the preceding song. Discard stale introductions
+- [x] Generate speech during the preceding song. Discard stale introductions
       when the queue changes and skip announcements that miss their deadline.
-- [ ] Coordinate presenter breaks with bumpers to avoid back-to-back announcements.
+- [x] Coordinate presenter breaks with bumpers to avoid back-to-back announcements.
+
+**Local verification:** A Chromium-controlled show on rootless Docker used
+tagged test tones, Kokoro and Icecast. Kokoro rendered an 8.60-second break
+in 13.14 seconds while the first track played. The script included the
+station time, presenter, station and both track names. The announced track
+started with Icecast still connected. Automated tests cover late or failed
+speech, queue edits, minute changes, bumper priority and local mpv playback.
+See [Automated presenter](README.md#automated-presenter).
 
 **Done when:** A test show includes accurate introductions and time checks.
 Changing the next track prevents an outdated introduction from airing,
@@ -112,17 +141,33 @@ and a slow or failed speech request never delays music.
 
 ## Phase 5 — Advanced radio features
 
-Prioritize these independently after the automated presenter is reliable.
+All features are opt-in. See [Advanced broadcast settings](README.md#advanced-broadcast-settings).
 
-- [ ] Lower music volume under speech and crossfade between songs.
-- [ ] Schedule shows and presenter shifts.
-- [ ] Add optional weather reports with freshness checks.
-- [ ] Support moderated listener requests and listener statistics.
-- [ ] Evaluate local script generation with Ollama, keeping templates as
+- [x] Lower music volume under speech and crossfade between songs.
+- [x] Schedule shows and presenter shifts.
+- [x] Add optional weather reports with freshness checks.
+- [x] Support moderated listener requests and listener statistics.
+- [x] Evaluate local script generation with Ollama, keeping templates as
       a fallback and measuring the additional CPU and memory required.
+
+**Local evaluation:** Qwen2.5 0.5B (Q4_K_M, 1,024-token context, one
+inference thread) used about 477 MiB RSS for the model runner plus
+57–62 MiB for Ollama. Three warm prompts used roughly three CPU seconds
+in total. The first generation took 3.3 seconds including model load.
+Some answers exceeded the requested length. The optional integration
+therefore limits the model to a greeting and retains template control of
+all track, clock and weather information. Recheck resource use on the VM.
 
 **Done when:** Each enabled feature passes a test broadcast and can be
 disabled independently without interrupting basic playback.
+
+**Broadcast checks:** A loopback Compose test covered a browser request,
+operator approval, one detected listener, a daily show and a live weather
+reading. The 11.56-second host clip played over the requested track, which
+continued after the voice ended. A separate transition between two
+three-second tones started the second track around 2.2 seconds with a
+one-second crossfade setting. Ollama was evaluated independently of the
+broadcast.
 
 ## First milestone decisions for review
 

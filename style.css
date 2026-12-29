@@ -630,12 +630,149 @@ p {
   margin-top: 24px;
   font-size: 13px;
 }
-#save {
+#save,
+#saveBroadcast,
+#savePresenter,
+#approve {
   background: var(--mint);
   border-radius: 8px;
   color: #11251d;
   font-weight: 650;
   padding: 11px 16px;
+}
+.stationTools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.stationTools button,
+#addShift,
+#pending button {
+  color: var(--mint);
+}
+#review {
+  margin-left: auto;
+}
+#review[hidden] {
+  display: none;
+}
+#broadcastForm fieldset {
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  margin: 0 0 16px;
+  padding: 12px;
+  min-width: 0;
+}
+#broadcastForm label {
+  display: block;
+  font-size: 13px;
+  margin: 8px 0;
+}
+#broadcastForm .voiceOptions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#broadcastForm legend {
+  color: var(--mint);
+  font-weight: 600;
+}
+.shift {
+  border-top: 1px solid var(--edge);
+  padding: 12px 0;
+}
+.shift button,
+#broadcastError {
+  color: #ffa999;
+}
+#pending {
+  padding: 0 24px 24px;
+}
+#pending .actions {
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+#pending span {
+  flex: 1;
+}
+#broadcastDialog,
+#moderation,
+#presenterDialog,
+#studio {
+  overflow: auto;
+}
+#presenterBar:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 20px;
+  font-size: 13px;
+  background: #101318;
+  color: var(--muted);
+}
+#openPresenter {
+  color: var(--mint);
+  margin-right: auto;
+}
+#onMic {
+  width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#presenterDialog .voiceOptions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+#presenterDialog label {
+  display: block;
+  font-size: 13px;
+  margin-top: 8px;
+}
+#presenterError {
+  color: #ffa999;
+}
+#openVoice {
+  margin: 0 24px 18px;
+  color: var(--mint);
+}
+#studio textarea,
+#broadcastForm input:not([type='checkbox']),
+#broadcastForm select,
+#presenterForm input:not([type='checkbox']),
+#presenterForm select,
+#studio select {
+  display: block;
+  margin: 8px 0 14px;
+  width: 100%;
+  background: #101318;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  padding: 10px;
+  color: white;
+  font: inherit;
+  resize: vertical;
+}
+.voiceOptions {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 12px;
+}
+#sample {
+  width: 100%;
+}
+#approved .actions {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+  gap: 12px;
+}
+#approved button:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#approved button:last-child {
+  color: #ffa999;
 }
 #warning,
 #error {

@@ -137,12 +137,12 @@ document.addEventListener(
 )
 function row(track, index, item) {
   const { id, title, artist, album, duration } = track
-  const active = !item && id === state.current
+  const active = !item && !state.presenter.live && id === state.current
   const key = item ? `data-key="${item.key}"` : `data-id="${id}"`
   return `<div class="track ${active ? 'current' : ''}">
     <span class="num">${active ? icon('audio-lines') : index + 1}</span>
     <button class="song" data-action="${item ? 'jump' : 'select'}" ${key} title="Play ${escape(title)} now">
-      ${cover(id)}<span>${escape(title)}<small>${track.bumper ? 'Station bumper' : escape(artist)}</small></span>
+      ${cover(id)}<span>${escape(title)}<small>${track.voiceKey ? `AI · ${escape(artist)}` : track.bumper ? 'Station bumper' : escape(artist)}</small></span>
     </button>
     ${item ? '' : `<span class="album">${escape(album)}</span>`}
     <time>${time(duration)}</time>
@@ -165,6 +165,8 @@ function renderLibrary() {
   $('#music').setAttribute('aria-pressed', !showingBumpers)
   $('#bumpers').setAttribute('aria-pressed', showingBumpers)
   $('#schedule').hidden = !showingBumpers || !state.bumperCount
+  $('#voiceTools').hidden = !showingBumpers || !state.voices
+  if ($('#studio').open) renderApproved()
   $('#search').placeholder = showingBumpers
     ? 'Search bumpers...'
     : 'Search songs, artists, albums...'
@@ -175,7 +177,7 @@ function renderLibrary() {
     : items
   $('#count').textContent = items.length
   const empty = showingBumpers
-    ? 'Choose “Set folder” to add station bumpers and schedule them between songs.'
+    ? 'Choose “Set folder” to add recorded bumpers, or use AI station IDs when available.'
     : 'Choose a folder in station settings.'
   $('#library').innerHTML =
     results
@@ -244,7 +246,27 @@ function update(next) {
   }
   state = next
   const changed = old.revision !== next.revision
+  $('#showTitle').textContent = next.show ? `${next.show.title} · ${next.show.name}` : ''
+  $('#listeners').textContent = !next.studio.stats
+    ? ''
+    : next.listeners
+      ? `${next.listeners.count} listening · Peak ${next.listeners.peak}`
+      : 'Listener count unavailable'
+  $('#review').hidden = !next.studio.requests
+  $('#review').textContent = `Requests (${next.requests.length})`
+  if (changed || JSON.stringify(old.requests) !== JSON.stringify(next.requests)) renderRequests()
   const current = library[next.current]
+  const presenter = next.presenter
+  const intro = presenter.live
+  $('#presenterBar').hidden = !presenter.available && !presenter.config.enabled
+  $('#presenterStatus').textContent = intro
+    ? 'On mic'
+    : !presenter.config.enabled
+      ? 'Off'
+      : presenter.status ||
+        `Due in ${presenter.remaining} song${presenter.remaining === 1 ? '' : 's'}`
+  $('#onMic').hidden = !intro
+  $('#onMic').textContent = intro?.text || ''
   if (changed) {
     $('#search').value = ''
     menu = null
@@ -255,20 +277,25 @@ function update(next) {
   $('#upcoming').hidden = !next.bumperEvery
   $('#upcoming').textContent =
     `Auto bumper after ${remaining} more song${remaining === 1 ? '' : 's'}`
-  if (changed || old.current !== next.current) {
+  if (changed || old.current !== next.current || !!old.presenter?.live !== !!intro) {
     $('#art').innerHTML = current ? cover(current.id) : ''
-    $('#title').textContent = current?.title || 'Queue empty'
-    $('#artist').textContent = current?.bumper
-      ? 'Station bumper'
-      : current?.artist || 'Choose a song to play'
-    $('#duration').textContent = time(current?.duration || 0)
-    $('#seek').max = current?.duration || 0
+    $('#title').textContent = intro
+      ? `${intro.name} · AI presenter`
+      : current?.title || 'Queue empty'
+    $('#artist').textContent = intro
+      ? `${intro.mixed ? 'Playing' : 'Next'}: ${current.title}`
+      : current?.bumper
+        ? 'Station bumper'
+        : current?.artist || 'Choose a song to play'
+    const duration = intro && !intro.mixed ? intro.duration : current?.duration || 0
+    $('#duration').textContent = time(duration)
+    $('#seek').max = duration
     renderLibrary()
   }
   if (changed || old.auto !== next.auto || JSON.stringify(old.queue) !== JSON.stringify(next.queue))
     renderQueue()
   $('#play').disabled = next.current === null && !next.queue.length
-  $('[data-action="next"]').disabled = !next.queue.length
+  $('[data-action="next"]').disabled = !intro && !next.queue.length
   $('[data-action="previous"]').disabled = !current && !next.history.length
   $('#seek').disabled = !next.started || !!next.error
   const live = next.playing && (!stream || stream.status === 'Connected')
@@ -420,6 +447,234 @@ async function load(value) {
     $('#warning').textContent = e.message
   } finally {
     $('#save').disabled = $('#demo').disabled = false
+  }
+}
+function renderRequests() {
+  const pending = $('#pending')
+  pending.textContent = state.requests.length ? '' : 'No pending requests.'
+  for (const { key, id } of state.requests) {
+    const track = library[id]
+    const row = document.createElement('div')
+    row.className = 'actions'
+    const text = document.createElement('span')
+    text.textContent = `${track.title} · ${track.artist}`
+    row.append(text)
+    for (const [action, label] of [
+      ['acceptRequest', 'Queue'],
+      ['declineRequest', 'Decline'],
+    ]) {
+      const button = document.createElement('button')
+      button.textContent = label
+      button.onclick = () => run(action, { key })
+      row.append(button)
+    }
+    pending.append(row)
+  }
+}
+$('#review').onclick = () => $('#moderation').showModal()
+$('#closeReview').onclick = () => $('#moderation').close()
+const broadcastForm = $('#broadcastForm')
+function addShift(show = {}) {
+  const row = $('#shiftTemplate').content.firstElementChild.cloneNode(true)
+  const select = row.querySelector('select')
+  for (const [id, label] of Object.entries(state.voices || {})) select.add(new Option(label, id))
+  for (const field of row.querySelectorAll('[name]')) {
+    if (show[field.name]) field.value = show[field.name]
+  }
+  row.querySelector('button').onclick = () => row.remove()
+  $('#shifts').append(row)
+}
+$('#addShift').onclick = () => addShift()
+$('#openBroadcast').onclick = () => {
+  $('#shifts').replaceChildren()
+  const fields = broadcastForm.elements
+  for (const [key, value] of Object.entries(state.studio)) {
+    if (key === 'shows') continue
+    const field = fields.namedItem(key)
+    if (field.type === 'checkbox') field.checked = value
+    else field.value = value
+  }
+  $('#mixing').disabled = !state.stream
+  fields.requests.disabled = !state.requestPort && !state.studio.requests
+  const link = new URL(location.origin)
+  if (state.requestPort) link.port = state.requestPort
+  $('#requestHelp').textContent = state.requestPort
+    ? `Share ${link.href} if reachable by listeners. Requests require approval.`
+    : 'Set REQUEST_PORT to open a separate request page.'
+  $('#shiftHelp').textContent =
+    `Times in ${state.presenter.config.timezone}. Shows change the host during playback. Enable AI presenter for speech.`
+  $('#addShift').disabled = !state.presenter.available
+  for (const show of state.studio.shows) addShift(show)
+  fields.ollama.disabled = !state.ollamaAvailable && !state.studio.ollama
+  $('#ollamaHelp').textContent = state.ollamaAvailable
+    ? 'Generated greetings air without review.'
+    : 'Set OLLAMA_URL to connect a local model.'
+  $('#broadcastError').textContent = ''
+  $('#broadcastDialog').showModal()
+}
+$('#closeBroadcast').onclick = () => $('#broadcastDialog').close()
+broadcastForm.onsubmit = async (event) => {
+  event.preventDefault()
+  const value = {}
+  for (const key of Object.keys(state.studio)) {
+    if (key === 'shows') continue
+    const field = broadcastForm.elements.namedItem(key)
+    value[key] =
+      field.type === 'checkbox'
+        ? field.checked
+        : field.type === 'number'
+          ? field.valueAsNumber
+          : field.value
+  }
+  value.shows = Array.from(document.querySelectorAll('#shifts .shift'), (row) =>
+    Object.fromEntries(Array.from(row.querySelectorAll('[name]'), (f) => [f.name, f.value])),
+  )
+  try {
+    await command('studio', { value })
+    $('#broadcastDialog').close()
+    toast('Broadcast settings saved')
+  } catch (e) {
+    $('#broadcastError').textContent = e.message
+  }
+}
+const presenterForm = $('#presenterForm')
+$('#openPresenter').onclick = () => {
+  const fields = presenterForm.elements
+  fields.voice.replaceChildren()
+  for (const [id, label] of Object.entries(state.voices ?? {}))
+    fields.voice.add(new Option(label, id))
+  for (const [key, value] of Object.entries(state.presenter.config)) {
+    const field = fields.namedItem(key)
+    if (field.type === 'checkbox') field.checked = value
+    else field.value = value
+  }
+  $('#presenterError').textContent = ''
+  $('#presenterDialog').showModal()
+}
+$('#closePresenter').onclick = () => $('#presenterDialog').close()
+$('#localZone').onclick = () => {
+  presenterForm.elements.timezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+presenterForm.onsubmit = async (e) => {
+  e.preventDefault()
+  const value = {}
+  for (const field of presenterForm.elements) {
+    if (!field.name) continue
+    value[field.name] =
+      field.type === 'checkbox'
+        ? field.checked
+        : field.type === 'number'
+          ? field.valueAsNumber
+          : field.value
+  }
+  try {
+    await command('presenter', { value })
+    $('#presenterDialog').close()
+    toast(value.enabled ? 'AI presenter enabled' : 'AI presenter off')
+  } catch (e) {
+    $('#presenterError').textContent = e.message
+  }
+}
+const studio = $('#studio')
+const sample = $('#sample')
+let previewInput
+function resetPreview() {
+  previewInput = null
+  $('#approve').disabled = true
+  $('#voiceStatus').textContent = ''
+  sample.hidden = true
+  if (sample.hasAttribute('src')) {
+    sample.pause()
+    URL.revokeObjectURL(sample.src)
+    sample.removeAttribute('src')
+    sample.load()
+  }
+}
+function renderApproved() {
+  const list = $('#approved')
+  list.replaceChildren()
+  for (const { voiceKey, script, artist } of library.filter((t) => t.voiceKey)) {
+    const row = document.createElement('div')
+    row.className = 'actions'
+    const edit = document.createElement('button')
+    edit.type = 'button'
+    edit.textContent = `${artist}: ${script.text}`
+    edit.onclick = () => {
+      resetPreview()
+      $('#script').value = script.text
+      $('#voice').value = script.voice
+      $('#speed').value = script.speed
+      $('#script').focus()
+    }
+    const remove = document.createElement('button')
+    remove.type = 'button'
+    remove.textContent = 'Remove'
+    remove.onclick = async () => {
+      if (
+        !confirm(
+          'Remove this ID from rotation? This clears queued bumpers and resets the countdown.',
+        )
+      )
+        return
+      try {
+        await command('removeVoice', { key: voiceKey })
+      } catch (e) {
+        $('#voiceStatus').textContent = e.message
+      }
+    }
+    row.append(edit, remove)
+    list.append(row)
+  }
+}
+$('#openVoice').onclick = () => {
+  if (!$('#voice').options.length)
+    for (const [id, label] of Object.entries(state.voices)) $('#voice').add(new Option(label, id))
+  renderApproved()
+  studio.showModal()
+}
+$('#closeVoice').onclick = () => studio.close()
+studio.onclose = resetPreview
+$('#voiceForm').oninput = resetPreview
+$('#voiceForm').onsubmit = async (event) => {
+  event.preventDefault()
+  resetPreview()
+  const input = { text: $('#script').value, voice: $('#voice').value, speed: +$('#speed').value }
+  previewInput = input
+  $('#preview').disabled = true
+  $('#voiceStatus').textContent = 'Generating private preview…'
+  try {
+    const res = await fetch('/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    if (!res.ok) throw Error((await res.json()).error)
+    const blob = await res.blob()
+    if (previewInput !== input) return
+    sample.src = URL.createObjectURL(blob)
+    sample.hidden = false
+    $('#voiceStatus').textContent =
+      res.headers.get('X-Voice-Cache') === 'hit'
+        ? 'Cached preview ready.'
+        : 'Preview ready. Check the pronunciation before adding.'
+    $('#approve').disabled = false
+  } catch (e) {
+    if (previewInput === input) $('#voiceStatus').textContent = e.message
+  } finally {
+    $('#preview').disabled = false
+  }
+}
+$('#approve').onclick = async () => {
+  $('#approve').disabled = true
+  try {
+    await command('approveVoice', previewInput)
+    studio.close()
+    $('#search').value = ''
+    renderLibrary()
+    toast('Station ID added to Bumpers')
+  } catch (e) {
+    $('#voiceStatus').textContent = e.message
+    $('#approve').disabled = !previewInput
   }
 }
 await refresh()

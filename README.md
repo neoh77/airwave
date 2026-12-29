@@ -2,7 +2,45 @@
 
 Airwave plays a local music collection through the station computer’s default audio device or broadcasts to Icecast. Browsers on the trusted network can control the shared player. Icecast listeners only need the stream URL.
 
-## Run
+## Run with Docker Compose (headless)
+
+Install [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/) on a Linux VM. From the repository root, create a private configuration file and generate passwords:
+
+```bash
+test -e .env || install -m 600 .env.example .env
+openssl rand -hex 24
+openssl rand -hex 24
+```
+
+Edit `.env`. Use one generated value for `ICECAST_PASSWORD` and the other for `AIRWAVE_PASSWORD`. Use only letters, digits, `_` and `-` for the source password. Compose refuses to start with empty credentials. Keep this file private: anyone with Docker access can inspect container settings. The stack creates random Icecast relay and admin credentials on each start.
+
+- Set `MUSIC_PATH` and `BUMPER_PATH` to separate **host** directories. The defaults are `./music` and `./bumpers`. Docker may create empty directories for missing paths. The Airwave container runs as UID 1000; grant it read access to files and traversal access to directories. With rootless Docker, check the mapped host UID.
+- For LAN listening, set **both** `LISTEN_BIND` and `LISTEN_HOST` to the VM's LAN IPv4 address, e.g. `192.168.1.20`. Allow TCP `LISTEN_PORT` (default `8000`) only from the trusted LAN. The listener endpoint has no password. By default both services publish only on loopback.
+- Leave `DASHBOARD_BIND=127.0.0.1` to manage the VM through SSH. If you publish the dashboard directly on a trusted LAN, restrict TCP `DASHBOARD_PORT` (default `3000`) to operators. HTTP Basic credentials travel unencrypted. Check Docker's port forwarding rules as well as the host firewall.
+
+```bash
+docker compose config -q
+docker compose up -d
+docker compose ps
+```
+
+The first launch builds Airwave, Icecast and Kokoro. The Kokoro build downloads and verifies the quantized model and voice files. No GPU, API key or host sound device is needed. To run without building the voice worker, start only `docker compose up -d airwave` (this also starts Icecast). For local speakers use the native installation below.
+
+From your workstation, run `ssh -N -L 3000:127.0.0.1:3000 user@vm` with your VM login. Open **http://localhost:3000**, sign in as `radio` with `AIRWAVE_PASSWORD`, then:
+
+1. Use the demo library or open station settings and scan **`/music`**. For optional announcements, choose **Bumpers → Set folder → `/bumpers`**. These container paths are mounted read-only.
+2. Press **Play**. Once connected, click **Listen**, or open `http://192.168.1.20:8000/airwave.mp3` in VLC using your configured address and port. With loopback-only listening, also forward port 8000 over SSH with `-L 8000:127.0.0.1:8000`.
+3. Run `docker compose stats --no-stream` during playback to check resource usage.
+
+### Maintenance and recovery
+
+- `docker compose logs --tail=80 airwave icecast kokoro` shows startup and connection errors. Health checks verify the Icecast status endpoint, authenticated dashboard and voice worker. A healthy station can be idle. Exited services restart automatically unless explicitly stopped; an unhealthy status alone does not restart them.
+- After editing `.env`, run `docker compose up -d`. For upgrades, back up `.env` and the settings file (`docker compose cp airwave:/data/station.json ./station-backup.json` after saving settings), update the checkout, then run `docker compose build --pull` and `docker compose up -d`.
+- The named `station` volume preserves settings across restarts and `docker compose down`. Keep the same Compose project name. **`docker compose down -v` deletes the settings volume.** To recover a backup, copy it back as the application user: `docker compose exec -T airwave sh -c 'umask 077; cat > /data/station.json' < ./station-backup.json`, then `docker compose restart airwave`.
+- Playback waits for **Play** after an Airwave restart. The queue and playback position are temporary. If a folder fails to load, check `docker compose exec airwave ls -la /music /bumpers`, correct the mounts or permissions, and rescan.
+- If you use AI station IDs, also back up the WAV files with `docker compose exec -T airwave tar -C /data -cf - .airwave-voice > voice-backup.tar`. To restore, run `docker compose exec -T airwave tar -C /data -xf - < voice-backup.tar` before restoring the matching settings and restarting Airwave. Keep backups private; they can contain unapproved previews.
+
+## Run without Docker
 
 Use Linux with Node.js 22 or newer and npm. For local playback (default), install `mpv` on your PATH and launch from a desktop account with access to your audio device. For headless playback, see [Icecast streaming](#icecast-streaming).
 
@@ -61,6 +99,107 @@ Enter the number of songs between bumpers and click **Apply**. For example, `3` 
 
 Click a bumper to play immediately, or use **+** to queue it. A manually played bumper resets the count. Rescanning the bumper folder clears queued bumpers and preserves songs. The folder and interval persist across restarts; the count resets on restart, rescan or schedule change.
 
+## AI station IDs
+
+For an existing Compose deployment, run `docker compose up -d --build`. The CPU-only Kokoro service is internal to Compose. Native Airwave can use an independently hosted copy of `docker/kokoro` by setting `KOKORO_URL` to its private HTTP origin. Do not expose the unauthenticated worker to listeners.
+
+1. Open **Bumpers → AI station IDs**. No bumper folder is required. Write a short English announcement (up to 240 characters and 30 seconds), select an American voice (Michael, Heart or Bella), and set the speed.
+2. Click **Generate preview**. Press play on the preview audio to check the wording and pronunciation. It plays only in your browser. Editing the script, speed or voice requires a new preview.
+3. Click **Add to Bumpers** to approve the clip. If automatic scheduling is already enabled, the ID becomes eligible immediately. Otherwise set the number of completed songs between bumpers and click **Apply**, or queue it manually with **+**.
+4. To preview an approved ID again, select its text in **AI station IDs** and generate the preview. To retire it, click **Remove**. This clears queued bumpers and resets the countdown. Wait until a playing bumper finishes before removing one. Folder rescans preserve approved IDs.
+
+Airwave caches WAVs by script, voice and speed in `.airwave-voice` next to the settings file. Approved audio persists in the station volume. On each new render the cache retains up to 32 unapproved previews, including retired IDs. A cached preview requires no inference. When Kokoro is unavailable only new renders fail; approved IDs keep playing. One render runs at a time using a single ONNX inference thread. Generation can take longer than the clip itself.
+
+**Listener disclosure:** Include a spoken disclosure in the IDs you schedule, for example “You're listening to Airwave. Your host is an AI-generated voice.” Also identify the synthetic presenter wherever you publish the stream URL. The disclosure in the starter script is editable; Airwave does not append it automatically.
+
+**Licensing:** [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and the [bundled voices](https://github.com/thewh1teagle/kokoro-onnx#license) are listed under Apache 2.0, which allows commercial use. The wrapper is MIT; eSpeak NG and phonemizer use GPLv3. Review redistribution obligations if publishing the image. These licenses do not clear third-party scripts, music or other broadcast rights.
+
+## Automated presenter
+
+With Kokoro configured, open **Up next → AI presenter**. The presenter starts off. Enable automatic announcements, choose a name, station, voice and personality, then set how many completed songs should play between breaks and a maximum length in seconds. For time checks, use **Use browser time zone** or enter the station's IANA zone, e.g. `Europe/London`. The container may default to UTC.
+
+Airwave uses local English templates and Kokoro. Each break identifies the host as AI. Depending on the time budget and available tags it can name the song that just ended, introduce the next one and announce the local time. Check the library metadata before enabling automatic speech: titles (including fallback filenames) and artist tags may be spoken without individual approval. Personality changes wording; voice changes how it sounds.
+
+- The presenter works with manual requests and Auto DJ. Skips and bumpers do not count toward its interval. A manual or scheduled bumper takes priority, deferring the presenter until another song finishes. A bumper after every song leaves no room for the presenter.
+- Airwave prepares the clip during the preceding song. The dashboard shows progress and the spoken script during playback. Queue changes invalidate an outdated introduction. Time checks use the expected minute at the end of the song and are rechecked at the transition. Unknown track durations omit the time check.
+- If the clip is late, over the limit or unavailable, music continues and Airwave tries again on the next eligible song. Short limits can leave too little time even for the station identification. Start with 15–20 seconds.
+- When speech starts the announced song is reserved. Queue edits affect later tracks. **Next** skips the rest of the speech and starts the announced song. Selecting a track directly still overrides playback.
+- Settings persist. Saving settings, rescanning music or restarting Airwave resets the song count. Disabling the presenter lets an active break finish. Automatic speech uses a temporary WAV and does not add anything to the bumper library.
+
+## Advanced broadcast settings
+
+Open **Broadcast settings** under the player. Each feature starts disabled.
+Settings are saved with the station. The mixer applies to Icecast streams;
+local mpv still plays items sequentially.
+
+### Mixing
+
+- **Crossfade:** Choose 1–10 seconds, or 0 to turn it off. Airwave buffers
+  the end of the outgoing track and starts the next song over it. The
+  queue advances at the start of the overlap. Actual overlap can be shorter
+  while opening a file. Both songs must be at least twice the configured
+  length. Skips, bumpers and scheduled presenter breaks bypass crossfading.
+- **Talk over the next song:** Airwave mixes the AI presenter over the
+  beginning of the announced song at 16% music gain, then restores the
+  music over 0.8 seconds. The player follows the song clock. Next during
+  speech ends the voice and continues the song; seeking also ends the
+  voice. Short songs without room for the voice and fade play after the
+  complete announcement. There is no automatic detection of sung vocals.
+
+### Shows and presenter shifts
+
+Enable **AI presenter**, then add up to 12 non-overlapping daily shows.
+Each has a title, start and end, host name and voice. The schedule uses
+the presenter time zone and supports overnight shows. For example,
+22:00–02:00 includes midnight. The host changes at an eligible break;
+outside shows Airwave uses the default host. Shows do not start playback
+or replace the music queue. Remove a show and save to disable its override.
+
+### Requests and listener counts
+
+The request page is a separate, unauthenticated HTTP service. In Compose
+it defaults to `http://127.0.0.1:3001/`. To share it, set `REQUEST_BIND`
+to the LAN address, optionally change `REQUEST_PORT`, and recreate the
+service with `docker compose up -d`. For native use set `REQUEST_PORT` and
+optionally `REQUEST_HOST` (defaults to `HOST`). Restrict access to the
+trusted LAN. Leave the dashboard port private.
+
+Enable requests only if listeners may search the library's titles and
+artists, including fallback filenames. Share the request URL with listeners.
+Search returns up to 20 songs, excluding bumpers. **Requests → Queue**
+adds an approved song as a manual request; **Decline** drops it. The
+pending list holds 50 songs, excludes duplicates and permits one submission
+per source address every 30 seconds. A proxy or rootless port forwarder
+may make several listeners share one address. Disabling requests, restarting
+Airwave or rescanning music clears pending requests.
+
+**Listener count** samples the configured mount in Icecast's public
+`/status-json.xsl` every 10 seconds. The peak is the highest sample since
+enabling statistics or restarting Airwave. These are connections, including
+dashboard monitors, rather than unique people.
+
+### Optional presenter extras
+
+Allow 20–30 seconds for longer announcements. Airwave omits extras when
+time is short. Music and template announcements can run offline.
+
+- **Weather** sends the configured latitude and longitude to
+  [Open-Meteo](https://open-meteo.com/) and uses its current temperature and
+  weather code. Data is cached for 10 minutes and must be less than 30
+  minutes old through the expected break. Failed or stale readings are
+  omitted. The free endpoint is for non-commercial use. Review the
+  [terms and attribution requirements](https://open-meteo.com/en/terms)
+  before broadcasting and credit Open-Meteo where listeners access the show.
+- **Ollama** can supply a short opening greeting. On a private Ollama
+  server, run `ollama pull qwen2.5:0.5b`. Set `OLLAMA_URL` to an HTTP
+  origin reachable from Airwave, optionally change `OLLAMA_MODEL`, then
+  recreate Airwave. Container `localhost` points to the container itself.
+  Ollama is not bundled or exposed by Compose. Only the personality and
+  greeting prompt are sent. Generated text airs without editorial review.
+  Airwave ignores replies that time out after six seconds or fail basic
+  length and formatting checks. Track names, station ID and time always
+  use templates.
+
 ## Test
 
-`npm test` runs queue and playback tests with temporary test tones, silent mpv output and a simulated Icecast source socket. Tests require `ffmpeg` with `libmp3lame` and `mpv`. No running Icecast server is required.
+`npm test` runs queue, playback, presenter and station ID tests with temporary tones, silent mpv output and simulated Icecast and speech services. Tests require `ffmpeg` with `libmp3lame` and `mpv`. No running containers are required.
