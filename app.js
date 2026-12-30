@@ -208,29 +208,78 @@ function shade(input) {
 }
 const monitor = new Audio()
 monitor.volume = 0.7
+// Only a local gesture can opt this tab into audio. A remote operator
+// pressing Play must never turn on speakers in every open dashboard.
+let listening = false
+let optedOut = false
+let monitorError = ''
+function showMonitor() {
+  const button = $('#listen')
+  button.textContent = listening ? 'Stop listening' : 'Listen'
+  button.disabled = !listening && !state.playing
+  const status =
+    monitorError ||
+    (!state.playing
+      ? state.started
+        ? 'Station paused'
+        : 'Press Play to start'
+      : !listening
+        ? 'Browser audio off'
+        : !monitor.volume
+          ? 'Browser muted'
+          : monitor.paused || monitor.readyState < 3
+            ? 'Connecting audio…'
+            : 'Listening in this browser')
+  if ($('#monitorStatus').textContent !== status) $('#monitorStatus').textContent = status
+}
 function stopListening() {
+  listening = false
+  monitorError = ''
   monitor.removeAttribute('src')
   monitor.load()
-  $('#listen').textContent = 'Listen'
+  showMonitor()
 }
-monitor.onended = stopListening
-monitor.onerror = () => {
+function monitorFailed(message) {
   stopListening()
-  toast('Cannot play the stream. Check the listener URL.')
+  monitorError = message
+  showMonitor()
 }
-$('#listen').onclick = async () => {
-  if (monitor.hasAttribute('src')) return stopListening()
+monitor.onplaying = monitor.onwaiting = showMonitor
+monitor.onerror = monitor.onended = () => {
+  if (monitor.hasAttribute('src')) monitorFailed('Audio disconnected. Click Listen to retry.')
+}
+async function startListening() {
+  if (!state.stream || monitor.hasAttribute('src')) return
+  listening = true
+  optedOut = false
+  monitorError = ''
+  showMonitor()
+  // The mount does not exist until the first encoder packets reach Icecast.
+  if (state.stream.status !== 'Connected') return
   monitor.src = state.stream.url
-  $('#listen').textContent = 'Stop listening'
   try {
     await monitor.play()
   } catch (e) {
-    if (e.name !== 'AbortError' && monitor.hasAttribute('src')) monitor.onerror()
+    if (e.name !== 'AbortError' && monitor.hasAttribute('src'))
+      monitorFailed(
+        e.name === 'NotAllowedError'
+          ? 'Browser blocked audio. Click Listen.'
+          : 'Cannot play audio. Check the stream URL.',
+      )
   }
+}
+$('#listen').onclick = () => {
+  if (listening) {
+    optedOut = true
+    return stopListening()
+  }
+  if (!monitor.volume) setVolume(unmute)
+  else startListening()
 }
 function setVolume(value) {
   if (!state.stream) return run('volume', { value })
   monitor.volume = value / 100
+  if (value && state.playing) startListening()
   update({ ...state })
 }
 function renderActivity(presenter) {
@@ -262,14 +311,17 @@ function update(next) {
   const old = state
   const stream = next.stream
   $('#stream').hidden = !stream
-  if (old.stream?.url !== stream?.url && monitor.hasAttribute('src')) stopListening()
+  if (old.stream?.url !== stream?.url && listening) stopListening()
   if (stream) {
     next.volume = Math.round(monitor.volume * 100)
     $('#mount').href = $('#mount').textContent = stream.url
     $('#connection').textContent = `Icecast: ${stream.status}`
-    $('#listen').disabled = stream.status !== 'Connected' && !monitor.hasAttribute('src')
   }
   state = next
+  if (stream) {
+    if (listening && stream.status === 'Connected' && !monitor.hasAttribute('src')) startListening()
+    showMonitor()
+  }
   const changed = old.revision !== next.revision
   $('#showTitle').textContent = next.show ? `${next.show.title} · ${next.show.name}` : ''
   $('#listeners').textContent = !next.studio.stats
@@ -399,7 +451,12 @@ document.addEventListener('click', async (e) => {
   }
   menu = null
   try {
+    const playHere =
+      state.stream && !optedOut && !listening && ['play', 'select', 'jump'].includes(action)
+    const waitForMount = playHere && state.stream.status !== 'Connected'
+    if (playHere && !waitForMount) startListening()
     await command(action, { key: +key, id: +id })
+    if (waitForMount && !optedOut) startListening()
     if (action === 'add') toast('Added to queue')
     if (key) renderQueue()
   } catch (e) {

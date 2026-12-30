@@ -29,7 +29,7 @@ The first launch builds Airwave, Icecast and Kokoro. The Kokoro build downloads 
 From your workstation, run `ssh -N -L 3000:127.0.0.1:3000 user@vm` with your VM login. Open **http://localhost:3000**, sign in as `radio` with `AIRWAVE_PASSWORD`, then:
 
 1. Use the demo library or open station settings and scan **`/music`**. For optional announcements, choose **Bumpers → Set folder → `/bumpers`**. These container paths are mounted read-only.
-2. Press **Play**. Once connected, click **Listen**, or open `http://192.168.1.20:8000/airwave.mp3` in VLC using your configured address and port. With loopback-only listening, also forward port 8000 over SSH with `-L 8000:127.0.0.1:8000`.
+2. Press **Play** to broadcast and listen in this browser. If the station is already playing, click **Listen** or adjust the volume. You can also open `http://192.168.1.20:8000/airwave.mp3` in VLC using your configured address and port. With loopback-only listening, also forward port 8000 over SSH with `-L 8000:127.0.0.1:8000`.
 3. Run `docker compose stats --no-stream` during playback to check resource usage.
 
 ### Maintenance and recovery
@@ -73,7 +73,7 @@ HOST=127.0.0.1 ICECAST_URL=http://127.0.0.1:8000/airwave.mp3 \
   ICECAST_LISTEN_URL=http://192.168.1.20:8000/airwave.mp3 npm start
 ```
 
-3. Open the dashboard on the station at `http://localhost:3000` (or forward that port over SSH). Press **Play** to start publishing, then **Listen** to monitor the stream. Share the displayed MP3 URL with listeners. Open it directly in a browser or VLC’s **Open Network Stream**. **Stop listening** only disconnects that browser.
+3. Open the dashboard on the station at `http://localhost:3000` (or forward that port over SSH). Press **Play** to start publishing and listening. If the browser blocks audio, click **Listen**. Share the displayed MP3 URL with listeners. Open it directly in a browser or VLC’s **Open Network Stream**. **Stop listening** only disconnects that browser.
 
 `ICECAST_URL` selects streaming instead of local playback and points to the source mount. `ICECAST_USER` defaults to `source`. `ICECAST_LISTEN_URL` defaults to `ICECAST_URL`; set it separately when listeners need a different hostname. Both URLs must use HTTP with a mount path and no embedded credentials. HTTP sends credentials without encryption; use a private network. Omit `ICECAST_URL` to return to mpv on the next launch.
 
