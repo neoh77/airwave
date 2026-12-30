@@ -130,10 +130,10 @@
         </section>
       </div>
     </main>
-    <dialog>
+    <dialog id="stationDialog" aria-labelledby="stationTitle">
       <form id="folders">
         <div class="heading">
-          <h2>Station settings</h2>
+          <h2 id="stationTitle">Station settings</h2>
           <button type="button" aria-label="Close" id="close"><i data-icon="x"></i></button>
         </div>
         <label for="path">Music folder</label>
@@ -146,6 +146,19 @@
         <div class="actions">
           <button type="button" id="demo">Use demo library</button
           ><button id="save">Scan folder</button>
+        </div>
+      </form>
+      <form id="personalityForm">
+        <label for="announcerDescription">Announcer personality</label>
+        <p id="personalityHelp">Describe the tone for all hosts. Ollama uses this for greetings and full breaks. Leave blank to use the presets.</p>
+        <textarea id="announcerDescription" rows="3" maxlength="400"
+          aria-describedby="personalityHelp personalityMode"
+          placeholder="The announcer is a sarcastic but funny guy."></textarea>
+        <p id="personalityMode"></p>
+        <p id="personalityError" role="alert"></p>
+        <div class="actions">
+          <span id="personalityCount"></span>
+          <button id="savePersonality">Save personality</button>
         </div>
       </form>
     </dialog>

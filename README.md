@@ -126,6 +126,22 @@ Airwave uses local English templates and Kokoro. Each break identifies the host 
 - When speech starts the announced song is reserved. Queue edits affect later tracks. **Next** skips the rest of the speech and starts the announced song. Selecting a track directly still overrides playback.
 - Settings persist. Saving settings, rescanning music or restarting Airwave resets the song count. Disabling the presenter lets an active break finish. Automatic speech uses a temporary WAV and does not add anything to the bumper library.
 
+### Announcer personality
+
+Open **Station settings → Announcer personality** and describe how the host
+should sound in up to 400 characters. For example: “The announcer is a
+sarcastic but funny guy.” Click **Save personality**. This keeps playback,
+the queue and the song count intact. Clear the text and save to return to
+the personality and humor presets.
+
+The description applies to all hosts, including scheduled shows. Airwave
+sends it to the configured Ollama server for greetings and full breaks.
+In full mode, style words such as *sarcastic*, *playful*, *energetic* or
+*calm* narrow the approved phrases available to the model. The description
+also guides selection among those phrases. The voice and template-only
+announcements stay the same. Use **Broadcast settings → Preview break
+privately** to hear the saved style with the next song.
+
 ### AI activity
 
 The **AI activity** bar below the player updates about once a second.

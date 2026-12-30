@@ -121,6 +121,12 @@ test(
       200,
     )
     await post({ action: 'play' })
+    const playing = await get()
+    assert.equal((await post({ action: 'announcerDescription', value: 'Dry wit.' })).status, 200)
+    const updated = await get()
+    assert.equal(updated.playing, true)
+    assert.equal(updated.revision, playing.revision)
+    assert.deepEqual(updated.queue, playing.queue)
     async function until(predicate) {
       for (let i = 0; i < 80; i++) {
         const state = await get()
@@ -142,6 +148,7 @@ test(
     await start()
     assert.equal((await get()).bumperEvery, 2)
     assert.equal((await get()).presenter.config.enabled, true)
+    assert.equal((await get()).presenter.description, 'Dry wit.')
     const [clip] = await get('/bumpers')
     assert.equal(clip.title, input.text)
     assert.equal(clip.duration, 1)

@@ -135,6 +135,17 @@ export function announcement(config, previous, next, end, variant, plan = null) 
 // The player never awaits synthesis. Only a finished clip for this exact
 // transition can be claimed at EOF. Each start invalidates the old job.
 export class Presenter {
+  description = ''
+
+  setDescription(value) {
+    if (typeof value !== 'string' || value.length > 400)
+      throw Error('Enter an announcer personality of up to 400 characters.')
+    const description = value.trim()
+    if (description === this.description) return
+    this.description = description
+    if (this.studio.mode !== 'template') this.job = null
+  }
+
   history = new Map()
   compose = composeBreak
   studio = studioDefaults
@@ -230,6 +241,7 @@ export class Presenter {
         config.personality,
         { ...process.env, OLLAMA_MODEL: studio.model || process.env.OLLAMA_MODEL },
         Math.min(timeout, 6000),
+        this.description,
       ).catch(() => '')
       if (hello && fits(`${hello} ${draft.text}`))
         return { ...draft, text: `${hello} ${draft.text}`, source: 'Ollama greeting' }
@@ -240,6 +252,7 @@ export class Presenter {
     const context = {
       host: config.name,
       personality: config.personality,
+      description: this.description || undefined,
       humor: config.humor,
       show: config.show,
       previous: describe(previous),

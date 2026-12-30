@@ -1,6 +1,6 @@
 # Airwave roadmap
 
-**Status:** Phases 1–7 are implemented. Target VM and
+**Status:** Phases 1–8 are implemented. Target VM and
 second-device LAN checks are still open.
 
 The goal is a self-hosted radio station that runs in a Linux VM or container,
@@ -225,6 +225,15 @@ Start with the smaller model on constrained hosts. See
 entries, weather omissions and speech failures. A loopback Chromium check
 with simulated Ollama and Kokoro responses verified the activity bar at
 375 and 1,280 pixels wide.
+
+## Phase 8 — Custom announcer personality
+
+- [x] Save or clear a station-wide personality description independently
+      of folder scans, playback, the queue and presenter timing.
+- [x] Use the description in Ollama greetings, full breaks and private previews.
+      Include dry humor among approved phrases for full breaks.
+- [x] Discard pending announcements when the style changes, let any live
+      speech finish and keep template operation available offline.
 
 ## First milestone decisions for review
 

@@ -499,6 +499,23 @@ for (const input of document.querySelectorAll('input[type=range]')) {
   input.onchange = () =>
     input.id === 'volume' ? setVolume(+input.value) : run('seek', { value: +input.value })
 }
+const description = $('#announcerDescription')
+description.oninput = () => {
+  $('#personalityCount').textContent = `${description.value.length} / 400`
+}
+$('#personalityForm').onsubmit = async (event) => {
+  event.preventDefault()
+  $('#savePersonality').disabled = true
+  try {
+    await command('announcerDescription', { value: description.value })
+    $('#stationDialog').close()
+    toast(description.value.trim() ? 'Announcer personality saved' : 'Using personality presets')
+  } catch (error) {
+    $('#personalityError').textContent = error.message
+  } finally {
+    $('#savePersonality').disabled = false
+  }
+}
 for (const button of document.querySelectorAll('.settings'))
   button.onclick = () => {
     const folder = showingBumpers ? state.bumperFolder : state.folder
@@ -512,6 +529,13 @@ for (const button of document.querySelectorAll('.settings'))
     $('#demo').disabled = showingBumpers && !folder
     $('#warning').textContent = ''
     $('#save').textContent = folder ? 'Rescan folder' : 'Scan folder'
+    description.value = state.presenter.description || ''
+    description.oninput()
+    $('#personalityError').textContent = ''
+    $('#personalityMode').textContent =
+      state.studio.mode === 'template' || !state.ollamaAvailable
+        ? 'Choose an Ollama mode in Broadcast settings to hear this description.'
+        : 'Try it after saving: Broadcast settings → Preview break privately.'
     $('dialog').showModal()
   }
 $('#close').onclick = () => $('dialog').close()

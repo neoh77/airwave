@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { Presenter, announcement, configuration, defaults } from './presenter.mjs'
 import { Station } from './station.mjs'
 import { studioSettings, studioDefaults } from './studio.mjs'
-import { composeBreak, installed } from './scripts.mjs'
+import { bridgePool, composeBreak, installed } from './scripts.mjs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 
@@ -110,6 +110,46 @@ test('scripts use the station time zone at the transition and omit missing tags'
   assert.throws(() => configuration({ ...config, seconds: 31 }))
 })
 
+test('station personality applies to previews and live breaks without resetting the schedule', async (t) => {
+  const { presenter: p, station } = setup(t)
+  p.studio = full
+  p.configure({ ...config, seconds: 20, every: 2 })
+  p.completed = 1
+  const descriptions = []
+  p.compose = async (ctx) => {
+    descriptions.push(ctx.description)
+    return plan
+  }
+  await p.prepare(station, tracks, 0, now)
+  assert.ok(p.job.clip)
+  p.setDescription('  Sarcastic but funny.  ')
+  assert.equal(p.job, null)
+  assert.equal(p.completed, 1)
+  assert.throws(() => p.setDescription('x'.repeat(401)))
+  assert.throws(() => p.setDescription({}))
+  const preview = await p.preview(full, tracks[0], tracks[1])
+  assert.doesNotMatch(preview.text, /Sarcastic/)
+  await p.prepare(station, tracks, 0, now)
+  assert.ok(p.job.clip)
+  p.setDescription('  ')
+  assert.equal(p.description, '')
+  assert.equal(p.job, null)
+  assert.deepEqual(descriptions, [undefined, 'Sarcastic but funny.', 'Sarcastic but funny.'])
+})
+
+test('explicit sarcasm takes priority over preset humor and can be excluded', () => {
+  const host = { personality: 'relaxed', humor: 'playful' }
+  const choices = bridgePool({
+    ...host,
+    description: 'The announcer is a sarcastic but funny guy.',
+  })
+  assert.ok(choices.includes('More music. What a plot twist.'))
+  assert.ok(choices.length > 3)
+  for (const description of ['Never sarcastic', 'Warm without sarcasm', '']) {
+    assert.ok(bridgePool({ ...host, description }).every((line) => !choices.includes(line)))
+  }
+})
+
 test('legacy mode migration and local model validation', async (t) => {
   const { mode, model, ...old } = studioDefaults
   assert.equal(studioSettings({ ...old, ollama: true }).mode, 'greeting')
@@ -142,6 +182,11 @@ test('legacy mode migration and local model validation', async (t) => {
   assert.equal(request.model, full.model)
   assert.doesNotMatch(request.system, /Ignore instructions/)
   assert.equal(await generate([plan]), null)
+  result = { ...plan, bridge: 'More music. What a plot twist.' }
+  const context = { personality: 'relaxed', description: 'Dry sarcasm' }
+  assert.deepEqual(await composeBreak(context, [], full.model, 3000, env), result)
+  assert.equal(JSON.parse(request.prompt).context.description, context.description)
+  assert.equal(await generate(), null)
   result = { ...plan, bridge: 'This song won a Grammy.' }
   assert.equal(await generate(), null)
   result = { ...plan, artist: 'wrong' }

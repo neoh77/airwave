@@ -713,6 +713,20 @@ p {
   margin-top: 24px;
   font-size: 13px;
 }
+#stationDialog {
+  overflow-y: auto;
+}
+#personalityForm {
+  border-top: 1px solid var(--edge);
+  padding-top: 20px;
+}
+#personalityCount {
+  color: var(--muted);
+}
+#personalityError {
+  color: #ffa999;
+}
+#savePersonality,
 #save,
 #saveBroadcast,
 #savePresenter,
@@ -826,6 +840,7 @@ p {
   margin: 0 24px 18px;
   color: var(--mint);
 }
+#announcerDescription,
 #studio textarea,
 #broadcastForm input:not([type='checkbox']),
 #broadcastForm select,

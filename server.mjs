@@ -28,6 +28,7 @@ const voiceCache = new VoiceCache(
 )
 const presenter = new Presenter(settings.presenter, voiceCache, join(temp, 'presenter.wav'))
 presenter.studio = studioSettings(settings.studio ?? studioDefaults)
+presenter.setDescription(settings.announcerDescription ?? '')
 const audience = new Audience()
 const requestPort = Number(process.env.REQUEST_PORT || 0)
 function measure() {
@@ -68,6 +69,7 @@ function save() {
       folder,
       bumperFolder,
       presenter: presenter.config,
+      announcerDescription: presenter.description,
       studio: presenter.studio,
       stationIds: [...approved.values()].map(({ input }) => input),
       bumperEvery: settings.bumperEvery ?? 0,
@@ -344,6 +346,10 @@ function action({ action, id, value, key, version }) {
       settings.bumperEvery = value
       save()
       break
+    case 'announcerDescription':
+      presenter.setDescription(value)
+      save()
+      break
     case 'presenter':
       if (!voiceCache.url && value.enabled)
         throw Error('Configure Kokoro before enabling the presenter.')
@@ -497,6 +503,7 @@ const server = http.createServer(async (req, res) => {
         ollamaAvailable: !!process.env.OLLAMA_URL,
         voices: voiceCache.url || approved.size || presenter.config.enabled ? voices : null,
         presenter: {
+          description: presenter.description,
           available: !!voiceCache.url,
           config: presenter.config,
           remaining: Math.max(1, presenter.config.every - presenter.completed),
