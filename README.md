@@ -126,6 +126,20 @@ Airwave uses local English templates and Kokoro. Each break identifies the host 
 - When speech starts the announced song is reserved. Queue edits affect later tracks. **Next** skips the rest of the speech and starts the announced song. Selecting a track directly still overrides playback.
 - Settings persist. Saving settings, rescanning music or restarting Airwave resets the song count. Disabling the presenter lets an active break finish. Automatic speech uses a temporary WAV and does not add anything to the bumper library.
 
+### AI activity
+
+The **AI activity** bar below the player updates about once a second.
+Expand it to see the next song and the steps for the current break, including
+weather checks, Ollama script generation, template fallback and Kokoro speech.
+Quick steps remain in the list even if they finish between dashboard updates.
+The timer measures preparation time. Once the clip is ready, the bar also
+shows how long the speech will last.
+
+The bar follows the station clock. During a break it shows the host on mic;
+listeners may hear the voice later because of stream buffering. Changing
+the next song clears the previous transition details. The station keeps
+no permanent activity log.
+
 ## Advanced broadcast settings
 
 Open **Broadcast settings** under the player. Each feature starts disabled.

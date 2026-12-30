@@ -54,6 +54,18 @@
         <a id="mount" target="_blank" rel="noopener noreferrer"></a>
         <small>Track info shows the station clock. Listeners may hear a delay. Volume affects this browser only.</small>
       </section>
+      <details id="aiActivity" hidden>
+        <summary>
+          <strong><i data-icon="audio-lines"></i>AI activity</strong>
+          <span id="aiMessage" role="status" aria-atomic="true"></span>
+          <span id="aiElapsed"></span>
+          <i data-icon="chevron-down"></i>
+        </summary>
+        <div id="aiDetails">
+          <div id="aiTarget"></div>
+          <ol id="aiSteps"></ol>
+        </div>
+      </details>
       <div id="error" role="alert" hidden></div>
       <div class="stationTools">
         <button id="openBroadcast"><i data-icon="sliders-horizontal"></i>Broadcast settings</button>

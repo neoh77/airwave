@@ -501,6 +501,7 @@ const server = http.createServer(async (req, res) => {
           config: presenter.config,
           remaining: Math.max(1, presenter.config.every - presenter.completed),
           status: presenter.job?.status || presenter.notice,
+          activity: presenter.activity(station, playing),
           live: presenter.live && {
             name: presenter.live.name,
             text: presenter.live.text,

@@ -233,6 +233,31 @@ function setVolume(value) {
   monitor.volume = value / 100
   update({ ...state })
 }
+function renderActivity(presenter) {
+  const bar = $('#aiActivity')
+  const activity = presenter.activity
+  bar.hidden = !activity || (!presenter.available && !presenter.config.enabled)
+  if (bar.hidden) return
+  const { stage, message, elapsed, nextId, steps = [] } = activity
+  const target = library[nextId]
+  const label = target ? `${target.title} · ${target.artist}` : ''
+  bar.dataset.stage = stage
+  if ($('#aiMessage').textContent !== message) $('#aiMessage').textContent = message
+  $('#aiElapsed').textContent =
+    elapsed == null ? '' : `${stage === 'ready' ? 'Prepared in ' : ''}${time(elapsed)}`
+  $('#aiTarget').textContent = label ? `Next song: ${label}` : presenter.live?.text || message
+  const list = $('#aiSteps')
+  if (list.dataset.steps !== JSON.stringify(steps)) {
+    list.dataset.steps = JSON.stringify(steps)
+    list.replaceChildren(
+      ...steps.map((step) => {
+        const item = document.createElement('li')
+        item.textContent = step
+        return item
+      }),
+    )
+  }
+}
 function update(next) {
   const old = state
   const stream = next.stream
@@ -257,6 +282,7 @@ function update(next) {
   if (changed || JSON.stringify(old.requests) !== JSON.stringify(next.requests)) renderRequests()
   const current = library[next.current]
   const presenter = next.presenter
+  renderActivity(presenter)
   const intro = presenter.live
   $('#presenterBar').hidden = !presenter.available && !presenter.config.enabled
   $('#presenterStatus').textContent = intro
@@ -341,6 +367,7 @@ async function refresh() {
     library = songs
     update(next)
   } catch (e) {
+    $('#aiActivity').hidden = true
     $('#error').hidden = false
     $('#error').textContent = 'Station disconnected. Reconnecting…'
     console.error(e)

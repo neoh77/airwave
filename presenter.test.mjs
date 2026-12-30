@@ -36,6 +36,66 @@ function setup(t, render = async () => audio) {
   return { presenter, station }
 }
 
+test('activity follows weather, composition, speech, readiness and the live host', async (t) => {
+  const weather = Promise.withResolvers()
+  const composing = Promise.withResolvers()
+  const script = Promise.withResolvers()
+  const rendering = Promise.withResolvers()
+  const speech = Promise.withResolvers()
+  const { presenter: p, station } = setup(t, () => {
+    rendering.resolve()
+    return speech.promise
+  })
+  p.configure({ ...config, seconds: 20 })
+  p.studio = { ...full, weather: true }
+  p.weather.report = () => weather.promise
+  p.compose = () => {
+    composing.resolve()
+    return script.promise
+  }
+  const activity = () => p.activity(station, true)
+  const work = p.prepare(station, tracks, 0, now)
+  assert.match(activity().message, /weather report/)
+  weather.resolve({ text: 'Clear skies.', expires: now + 120000 })
+  await composing.promise
+  assert.match(activity().message, /transition.+Ollama.+qwen3/)
+  assert.ok(activity().steps.includes('Weather report included'))
+  script.resolve(plan)
+  await rendering.promise
+  assert.match(activity().message, /speech.+Alex.+Kokoro/)
+  assert.equal(activity().stage, 'working')
+  assert.equal(activity().nextId, 1)
+  speech.resolve(audio)
+  await work
+  assert.equal(activity().stage, 'ready')
+  assert.match(activity().message, /Ollama full break/)
+  assert.ok(activity().elapsed >= 0)
+  p.live = p.finish(station, now + 30000)
+  assert.equal(activity().stage, 'live')
+  assert.match(p.activity(station, false).message, /paused/)
+  assert.ok(activity().steps.some((s) => s.includes('Kokoro')))
+})
+
+test('activity explains skipped steps and drops outdated transition details', async (t) => {
+  const { presenter: p, station } = setup(t, async () => {
+    throw Error('private path')
+  })
+  p.studio = { ...full, weather: true }
+  p.weather.report = async () => null
+  p.compose = async () => null
+  await p.prepare(station, tracks, 0, now)
+  const status = p.activity(station, true)
+  assert.equal(status.stage, 'warning')
+  assert.match(status.message, /speech unavailable/)
+  assert.ok(status.steps.some((s) => s.includes('Weather omitted')))
+  assert.ok(status.steps.some((s) => s.includes('Using a template')))
+  assert.doesNotMatch(JSON.stringify(status), /private path/)
+  station.edit(station.queue[0].key, 'remove')
+  assert.equal(p.activity(station, true).nextId, undefined)
+  p.configure({ ...config, enabled: false })
+  assert.match(p.activity(station, true).message, /off/)
+})
+
 test('scripts use the station time zone at the transition and omit missing tags', (t) => {
   const script = announcement(config, tracks[0], tracks[1], now + 30000, 0)
   assert.match(script, /10:31 AM/)

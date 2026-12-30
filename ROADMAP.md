@@ -1,6 +1,6 @@
 # Airwave roadmap
 
-**Status:** Phases 1–6 are implemented. Target VM and
+**Status:** Phases 1–7 are implemented. Target VM and
 second-device LAN checks are still open.
 
 The goal is a self-hosted radio station that runs in a Linux VM or container,
@@ -212,6 +212,19 @@ The model chooses the order and transitions from approved phrases. This
 limits improvisation while keeping unsupported claims out of full breaks.
 Start with the smaller model on constrained hosts. See
 [Local DJ scripts](README.md#local-dj-scripts-with-ollama) for setup.
+
+## Phase 7 — AI activity in the control panel
+
+- [x] Show the current presenter task and elapsed preparation time below the player.
+- [x] Show weather checks, Ollama transitions, Kokoro speech, ready clips
+      and the live host. Explain template fallback and skipped speech.
+- [x] Expand the bar to review the next song and completed steps on desktop
+      and mobile. Discard details when the transition changes.
+
+**Verification:** Automated tests cover the presenter stages, stale queue
+entries, weather omissions and speech failures. A loopback Chromium check
+with simulated Ollama and Kokoro responses verified the activity bar at
+375 and 1,280 pixels wide.
 
 ## First milestone decisions for review
 

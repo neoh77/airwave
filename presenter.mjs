@@ -182,7 +182,7 @@ export class Presenter {
     )
   }
 
-  async draft(config, studio, previous, next, end, remaining, signal) {
+  async draft(config, studio, previous, next, end, remaining, signal, report = () => {}) {
     const start = Date.now()
     const fits = (text) => text.length <= 240 && text.split(/\s+/).length <= config.seconds * 2.25
     const fallback = announcement(config, previous, next, end, this.variant)
@@ -190,7 +190,12 @@ export class Presenter {
       text: fallback,
       source: studio.mode === 'template' ? 'Template' : 'Template fallback',
     }
-    if (!Number.isFinite(remaining) || remaining <= 12000) return draft
+    if (!Number.isFinite(remaining) || remaining <= 12000) {
+      if (studio.weather || studio.mode !== 'template')
+        report('Using a template · limited preparation time')
+      return draft
+    }
+    if (studio.weather) report('Preparing the weather report · Open-Meteo')
     const weather = studio.weather && (await this.weather.report(studio, end).catch(() => null))
     if (
       weather &&
@@ -200,12 +205,27 @@ export class Presenter {
       draft.text += ` ${weather.text}`
       draft.expires = weather.expires
     }
+    if (studio.weather) {
+      if (draft.expires) report('Weather report included')
+      else if (!weather || weather.expires <= end + config.seconds * 1000)
+        report('Weather omitted · no fresh reading')
+      else report('Weather omitted · script too long')
+    }
     // Budget for synthesis even on a CPU slower than real time.
     const timeout = Math.floor(
       Math.min(45000, remaining - (Date.now() - start) - Math.max(12000, config.seconds * 1250)),
     )
-    if (timeout < 1000 || signal?.aborted) return draft
+    if (signal?.aborted) return draft
+    if (timeout < 1000) {
+      if (studio.mode !== 'template') report('Using a template · reserving time for speech')
+      return draft
+    }
+    const model =
+      studio.model ||
+      process.env.OLLAMA_MODEL ||
+      (studio.mode === 'greeting' ? 'qwen2.5:0.5b' : 'qwen3:1.7b')
     if (studio.mode === 'greeting') {
+      report(`Writing the greeting · Ollama / ${model}`)
       const hello = await greeting(
         config.personality,
         { ...process.env, OLLAMA_MODEL: studio.model || process.env.OLLAMA_MODEL },
@@ -213,6 +233,7 @@ export class Presenter {
       ).catch(() => '')
       if (hello && fits(`${hello} ${draft.text}`))
         return { ...draft, text: `${hello} ${draft.text}`, source: 'Ollama greeting' }
+      report('Using a template · no usable greeting')
     }
     if (studio.mode !== 'full') return draft
     const host = JSON.stringify([config.name, config.voice])
@@ -231,6 +252,7 @@ export class Presenter {
       }).format(end),
       weather: draft.expires ? weather.text : undefined,
     }
+    report(`Creating the next transition · Ollama / ${model}`)
     const plan = await this.compose(
       context,
       this.history.get(host) || [],
@@ -239,11 +261,21 @@ export class Presenter {
       process.env,
       signal,
     ).catch(() => null)
-    if (!plan) return draft
+    if (!plan) {
+      report('Using a template · no valid Ollama response in time')
+      return draft
+    }
     let text = announcement(config, previous, next, end, this.variant, plan)
-    if (!text) return draft
+    if (!text) {
+      report('Using a template · incomplete track details')
+      return draft
+    }
     if (draft.expires) text += ` ${weather.text}`
-    return fits(text) ? { ...draft, text, source: 'Ollama full break', plan, host } : draft
+    if (!fits(text)) {
+      report('Using a template · transition too long')
+      return draft
+    }
+    return { ...draft, text, source: 'Ollama full break', plan, host }
   }
 
   host(config, show) {
@@ -275,6 +307,42 @@ export class Presenter {
     return { text: draft.text, source: draft.source, audio: wav.toString('base64') }
   }
 
+  activity(station, playing) {
+    const idle = (message) => ({ stage: 'idle', message })
+    if (this.live)
+      return {
+        stage: playing ? 'live' : 'idle',
+        message: `${this.live.name} ${playing ? 'is on mic' : 'is paused'}`,
+        steps: this.live.steps,
+      }
+    if (this.worker.busy && !this.busy)
+      return { stage: 'working', message: 'Generating private audio · Kokoro' }
+    if (!this.config.enabled) return idle('Automatic announcements are off')
+    const job = this.job
+    if (job && job.next === station.queue[0] && this.eligible(station)) {
+      const stage = job.clip ? 'ready' : job.status === 'Generating' ? 'working' : 'warning'
+      return {
+        stage,
+        message: job.steps.at(-1),
+        steps: job.steps,
+        nextId: job.next.id,
+        elapsed: Math.floor(((job.finished ?? Date.now()) - job.started) / 1000),
+      }
+    }
+    if (!playing) return idle(station.started ? 'Playback paused' : 'Waiting for playback')
+    if (this.eligible(station)) return idle('Waiting for the next announcement slot')
+    if (this.notice) return { stage: 'warning', message: this.notice }
+    if (!station.queue.length) return idle('Waiting for the next song')
+    if (
+      station.current >= station.size ||
+      station.queue[0].id >= station.size ||
+      (station.bumperEvery && station.songsSinceBumper + 1 >= station.bumperEvery)
+    )
+      return idle('Waiting for the bumper to finish')
+    const left = this.config.every - this.completed
+    return idle(`Next break in ${left} song${left === 1 ? '' : 's'}`)
+  }
+
   async prepare(station, tracks, position, now = Date.now()) {
     if (!this.eligible(station)) {
       this.job = null
@@ -297,8 +365,17 @@ export class Presenter {
       minute,
       show,
       status: 'Generating',
+      started: Date.now(),
+      steps: [
+        this.studio.mode === 'template'
+          ? 'Creating the next transition · Template'
+          : 'Preparing the next announcement',
+      ],
       controller: new AbortController(),
     })
+    // Scope events to this particular transition. A replaced job can finish
+    // asynchronously without changing the activity of its replacement.
+    const report = (message) => job.steps.push(message)
     this.busy = true
     try {
       Object.assign(
@@ -311,9 +388,11 @@ export class Presenter {
           end,
           end - now,
           job.controller.signal,
+          report,
         ),
       )
       if (this.job !== job) return
+      report(`Generating speech for ${config.name} · Kokoro`)
       const { wav, duration } = await this.worker.render({
         text: job.text,
         voice: config.voice,
@@ -322,14 +401,18 @@ export class Presenter {
       if (this.job !== job) return
       if (duration > config.seconds) {
         job.status = 'Too long — skipping'
+        report('Skipping break · speech exceeds the time limit')
         return
       }
       await writeFile(this.path, wav, { mode: 0o600 })
-      job.clip = { path: this.path, duration, text: job.text, name: config.name }
+      job.clip = { path: this.path, duration, text: job.text, name: config.name, steps: job.steps }
+      report(`Transition ready · ${job.source} · ${duration.toFixed(1)}s of speech`)
       job.status = job.source === 'Template' ? 'Ready' : `Ready · ${job.source}`
     } catch {
       job.status = 'Speech unavailable — skipping'
+      report('Skipping break · speech unavailable')
     } finally {
+      job.finished = Date.now()
       this.busy = false
     }
   }
