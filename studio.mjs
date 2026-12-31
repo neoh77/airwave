@@ -1,7 +1,15 @@
 import { voices } from './voice.mjs'
 import { scriptSettings } from './scripts.mjs'
 
+const reliability = {
+  resume: false,
+  fallback: false,
+  silenceSeconds: 0,
+  skipSilence: false,
+  backupHours: 0,
+}
 export const studioDefaults = {
+  ...reliability,
   crossfade: 0,
   duck: false,
   requests: false,
@@ -16,7 +24,7 @@ export const studioDefaults = {
 }
 
 export function studioSettings(input) {
-  input = { ...input, ...scriptSettings(input) }
+  input = { ...reliability, ...input, ...scriptSettings(input) }
   const result = {}
   for (const key of Object.keys(studioDefaults)) {
     const value = input[key]
@@ -25,6 +33,13 @@ export function studioSettings(input) {
   }
   if (!Number.isInteger(result.crossfade) || result.crossfade < 0 || result.crossfade > 10)
     throw Error('Crossfade must be 0–10 whole seconds.')
+  if (
+    !Number.isInteger(result.silenceSeconds) ||
+    (result.silenceSeconds !== 0 && (result.silenceSeconds < 5 || result.silenceSeconds > 300))
+  )
+    throw Error('Choose 5–300 seconds of silence, or 0 to disable.')
+  if (!Number.isInteger(result.backupHours) || result.backupHours < 0 || result.backupHours > 168)
+    throw Error('Choose 1–168 hours between backups, or 0 to disable.')
   if (
     !(Math.abs(result.latitude) <= 90 && Math.abs(result.longitude) <= 180) ||
     !['C', 'F'].includes(result.unit)

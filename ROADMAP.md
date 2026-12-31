@@ -1,8 +1,8 @@
 # Airwave roadmap
 
-**Status:** Phases 1–8 are implemented. Target VM and second-device LAN
+**Status:** Phases 1–9 are implemented. Target VM and second-device LAN
 checks are still open. [Phases 9–22](#planned-development) cover 54 approved
-ideas, starting with unattended operation and recovery.
+ideas. Next up: intelligent music programming.
 
 The goal is a self-hosted radio station that runs in a Linux VM or container,
 streams over the network, and can introduce songs with a locally generated
@@ -278,22 +278,31 @@ service falls behind or goes offline, keep the music playing.
 
 ## Phase 9 — Reliability and 24/7 operation
 
-- [ ] **24/7 unattended operation (41).** Make automatic startup optional.
+- [x] **24/7 unattended operation (41).** Make automatic startup optional.
       Restore the queue and playback position after restarts and preserve
       an intentional pause or stop.
-- [ ] **Emergency fallback (22).** Maintain a locally available backup
+- [x] **Emergency fallback (22).** Maintain a locally available backup
       playlist for library failures and return to normal programming when
       the primary source recovers.
-- [ ] **Dead air detection (23).** Detect sustained unexpected silence,
+- [x] **Dead air detection (23).** Detect sustained unexpected silence,
       distinguish it from pauses and quiet passages, and alert the operator
       or attempt recovery with a retry limit.
-- [ ] **Configuration backups (42).** Schedule backups of station settings,
+- [x] **Configuration backups (42).** Schedule backups of station settings,
       playlists, schedules and presenter profiles. Document retention and
       provide a tested restore procedure.
 
 **Done when:** An unattended test survives a container restart, a missing
 library and unexpected silence. An intentional stop stays stopped, and a
 backup restores successfully into a fresh station volume.
+
+**Verification:** A loopback Docker Compose test using Chromium, FFmpeg and
+Icecast skipped a silent track, restored playback near 22 seconds with the
+queue intact, and respected Pause and Stop across restarts. Removing the
+music files triggered the built-in playlist; returning them restored the
+primary program. A scheduled backup restored into a fresh Docker volume
+and resumed streaming. Local mpv tests also covered a missing library and
+restart recovery. Silence detection applies to the Icecast source only.
+See [Unattended operation](README.md#unattended-operation) for configuration.
 
 ## Phase 10 — Intelligent music programming
 
@@ -508,4 +517,4 @@ measure CPU, memory and missed announcements under concurrent load.
 | Streaming engine | FFmpeg with a persistent MP3 encoder, selected in Phase 1. |
 | Listener access | LAN only, with a direct stream URL separate from the dashboard. |
 | Output modes | Select local playback or streaming; defer simultaneous outputs. |
-| Station restart | Restore settings and wait for an operator to press Play, matching current behavior. |
+| Station restart | Wait for Play by default; Phase 9 adds optional resume after restart. |

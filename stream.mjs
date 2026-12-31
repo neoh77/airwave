@@ -154,6 +154,7 @@ export class Broadcast {
       chunk = this.frame(child)
     }
     input.write(chunk || silence)
+    this.onFrame?.(child && !this.paused && child === this.decoder, chunk)
   }
 
   connect() {

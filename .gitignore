@@ -1,5 +1,8 @@
 node_modules/
 .airwave.json
+.airwave.json.tmp
+.airwave-backups/
+/station-restore/
 .airwave-voice/
 .env
 /station-backup.json
