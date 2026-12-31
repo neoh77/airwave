@@ -1,7 +1,8 @@
 # Airwave roadmap
 
-**Status:** Phases 1–8 are implemented. Target VM and
-second-device LAN checks are still open.
+**Status:** Phases 1–8 are implemented. Target VM and second-device LAN
+checks are still open. [Phases 9–22](#planned-development) cover 54 approved
+ideas, starting with unattended operation and recovery.
 
 The goal is a self-hosted radio station that runs in a Linux VM or container,
 streams over the network, and can introduce songs with a locally generated
@@ -234,6 +235,271 @@ with simulated Ollama and Kokoro responses verified the activity bar at
       Include dry humor among approved phrases for full breaks.
 - [x] Discard pending announcements when the style changes, let any live
       speech finish and keep template operation available offline.
+
+## Planned development
+
+The numbers in parentheses are the original idea numbers. All 54 ideas
+are approved for planning. Unchecked items still need implementation and
+verification. Each phase has a test that defines when it is done.
+
+### Branch and pull request workflow
+
+1. When a phase starts, create `phase-<number>-<short-description>` from
+   the latest `main`. For example, use `phase-9-reliability` for Phase 9.
+2. Keep the phase's implementation, tests, documentation and checklist
+   updates on that branch. Leave unrelated changes out of the PR.
+3. At the end of the phase, run `npm test`, check the phase's **Done when**
+   criteria and record any outstanding verification.
+4. Push the branch and open one GitHub pull request into `main`. Include
+   the phase number, changes, test results and any deployment notes. Share
+   the PR link for review and wait for approval before merging.
+
+Keep features independently switchable. Test each phase on CPU-only Docker
+with Icecast and check that local mpv playback still works. Measure resource
+use under load for analysis, speech and model inference. If an optional
+service falls behind or goes offline, keep the music playing.
+
+| Phase | Focus | Idea numbers |
+| --- | --- | --- |
+| 9 | Reliability and 24/7 operation | 22, 23, 41, 42 |
+| 10 | Intelligent music programming | 9, 10, 12, 13, 15 |
+| 11 | AI presenter evolution | 1, 2, 5, 7, 8 |
+| 12 | AI studio and monitoring | 34, 35, 38, 40 |
+| 13 | Professional broadcast scheduling | 11, 17, 18, 36 |
+| 14 | Public listener website | 25, 30, 32, 37 |
+| 15 | Listener interaction | 26, 27, 28, 49 |
+| 16 | Live broadcasting | 19, 20, 24 |
+| 17 | News and local information | 4, 6, 53 |
+| 18 | AI co-hosts and entertainment | 3, 47, 48, 50, 54 |
+| 19 | Music library and programming insights | 14, 16, 51, 52 |
+| 20 | Studio controls and station operations | 21, 33, 39 |
+| 21 | Community and remote access | 29, 31, 44, 45, 46 |
+| 22 | Multiple stations | 43 |
+
+## Phase 9 — Reliability and 24/7 operation
+
+- [ ] **24/7 unattended operation (41).** Make automatic startup optional.
+      Restore the queue and playback position after restarts and preserve
+      an intentional pause or stop.
+- [ ] **Emergency fallback (22).** Maintain a locally available backup
+      playlist for library failures and return to normal programming when
+      the primary source recovers.
+- [ ] **Dead air detection (23).** Detect sustained unexpected silence,
+      distinguish it from pauses and quiet passages, and alert the operator
+      or attempt recovery with a retry limit.
+- [ ] **Configuration backups (42).** Schedule backups of station settings,
+      playlists, schedules and presenter profiles. Document retention and
+      provide a tested restore procedure.
+
+**Done when:** An unattended test survives a container restart, a missing
+library and unexpected silence. An intentional stop stays stopped, and a
+backup restores successfully into a fresh station volume.
+
+## Phase 10 — Intelligent music programming
+
+- [ ] **Intelligent Auto DJ (9).** Analyze and cache BPM, genre, energy
+      and musical key. Use them to choose compatible transitions while
+      respecting manually queued songs.
+- [ ] **Music rotation rules (10).** Set repeat limits for songs, artists
+      and albums. Explain which rule was relaxed if a small library runs
+      out of eligible tracks.
+- [ ] **Song intro detection (12).** Estimate the first vocal entrance
+      and finish presenter speech before it. Allow manual cue corrections
+      and use a separate break when confidence is low.
+- [ ] **Automatic loudness normalization (13).** Measure loudness in LUFS
+      and apply playback gain with peak protection to music, speech and
+      bumpers. Preserve the source files.
+- [ ] **Smart playlists (15).** Build reusable rules for genre, decade,
+      rating and last-played date, with a preview of matching tracks.
+
+**Done when:** A mixed-library show demonstrates rotation rules, consistent
+levels and timed introductions. Missing analysis and a very small library
+both leave the queue playable.
+
+## Phase 11 — AI presenter evolution
+
+- [ ] **Presenter memory (1).** Remember past shows, conversations and
+      recent jokes across restarts. Let operators inspect and clear memory.
+- [ ] **Multiple AI hosts (2).** Create reusable profiles with names,
+      voices, personalities, backstories and scheduled shifts.
+- [ ] **Dynamic moods (5).** Adapt energy to local time, weather and the
+      music, within limits set for each presenter.
+- [ ] **Advanced improvisation (7).** Allow more original commentary with
+      configurable editorial rules, verified facts, duration limits and
+      the existing template fallback.
+- [ ] **Running jokes (8).** Give hosts recurring catchphrases, inside
+      jokes and fictional rivalries with limits on repetition.
+
+**Done when:** Two hosts alternate shifts across a restart, retain distinct
+memories and honor their style settings. A rejected script falls back in
+time for the next song.
+
+## Phase 12 — AI studio and monitoring
+
+- [ ] **AI control center (34).** Show prompts, scripts, generation times,
+      CPU use and AI service health to authorized operators.
+- [ ] **Script approval and editing (35).** Review, edit, regenerate,
+      approve or reject an upcoming break. Show the deadline and define
+      what airs when approval is missing.
+- [ ] **Playback history (38).** Search and export the actual broadcast
+      timeline, including tracks, bumpers and aired AI transcripts.
+- [ ] **System health dashboard (40).** Monitor CPU, RAM, disk space,
+      Icecast, Ollama, Kokoro and container health in one place.
+
+**Done when:** An operator can diagnose a slow service, edit a pending
+introduction and confirm the aired version in history. Rejected drafts
+and private previews stay out of the broadcast log.
+
+## Phase 13 — Professional broadcast scheduling
+
+- [ ] **Themed programming (11).** Schedule recurring blocks such as a
+      90s hour, Friday party mix or Sunday chill session.
+- [ ] **Broadcast clock (17).** Visualize the hour with music, presenter
+      breaks, station IDs, news and weather slots. Show timing conflicts.
+- [ ] **Top-of-the-hour IDs (18).** Announce the station and local time
+      with a configurable policy for songs that cross the hour.
+- [ ] **Drag-and-drop scheduling (36).** Arrange shows, hosts and playlist
+      blocks on a calendar with recurrence and overlap checks.
+
+**Done when:** A scheduled show crosses an hour and a day boundary in the
+station time zone, follows the selected ID policy and returns to regular
+programming without losing queued requests.
+
+## Phase 14 — Public listener website
+
+- [ ] **Listener website (25).** Offer a separate player with artwork,
+      current track, presenter information and recently played songs.
+- [ ] **Installable mobile app (30).** Make the site a progressive web app
+      with background audio and lock-screen controls where supported.
+- [ ] **Listener analytics (32).** Chart historical connections, peak
+      hours, popular songs and show performance. Explain counting limits
+      and provide privacy and retention settings.
+- [ ] **Station branding (37).** Customize the station name, logo, colors
+      and listener site from the dashboard.
+
+**Done when:** A second device can play the branded stream and see track
+updates without operator credentials. Verify mobile controls on supported
+devices and compare listener charts with Icecast samples.
+
+## Phase 15 — Listener interaction
+
+- [ ] **Song voting (26).** Let listeners like or dislike songs and vote
+      on upcoming tracks, with duplicate and abuse controls.
+- [ ] **Song dedications (27).** Attach a moderated message to a request
+      and let the presenter read it with the approved song.
+- [ ] **Listener shout-outs (28).** Review birthdays, greetings and
+      community messages before scheduling them for speech.
+- [ ] **Battle of the songs (49).** Offer a timed choice between two
+      tracks, for example a 60-second vote. Resolve ties and have the host
+      announce the winner.
+
+**Done when:** A test vote selects the right song, a tie resolves predictably
+and only approved listener text can reach the speech service or the air.
+
+## Phase 16 — Live broadcasting
+
+- [ ] **Live microphone takeover (19).** Let an operator go live from
+      a browser microphone with level checks, music ducking and a clear
+      on-air indicator. Restore automation if the connection drops.
+- [ ] **Soundboard (20).** Trigger station-owned effects, applause,
+      jingles and prerecorded clips with individual volume and stop controls.
+- [ ] **Show recording (24).** Record the broadcast mix with timestamps,
+      a track listing, storage limits and configurable retention.
+
+**Done when:** An operator can take over, trigger a clip and hand back to
+Auto DJ. A microphone disconnect recovers automatically, and the recording
+matches the broadcast timeline.
+
+## Phase 17 — News and local information
+
+- [ ] **Song trivia (4).** Introduce artists, albums and recording history
+      using verified references. Skip facts without reliable support.
+- [ ] **AI news bulletins (6).** Summarize operator-selected RSS feeds
+      into scheduled, attributed bulletins with freshness and review rules.
+- [ ] **Local community radio (53).** Include local events, community
+      announcements, sunrise and sunset times, regional information and
+      weather alerts from trusted sources.
+
+**Done when:** An operator can trace each factual item to its source.
+Stale alerts, unavailable feeds and unsupported claims are omitted without
+delaying the next track.
+
+## Phase 18 — AI co-hosts and entertainment
+
+- [ ] **AI co-hosts (3).** Produce short, timed conversations and playful
+      banter between two distinct presenters.
+- [ ] **AI radio dramas (47).** Schedule serialized fictional stories
+      with multiple voices, original effects and episode continuity.
+- [ ] **Self-aware AI humor (48).** Give hosts an optional comedic take
+      on being AI, such as joking about a RAM upgrade and a promotion.
+- [ ] **Virtual station universe (50).** Maintain shared fictional
+      characters, imaginary management and storylines across shows.
+- [ ] **Evolving personalities (54).** Let presenters develop preferences,
+      interests and conversational habits. Give operators control over
+      what is retained, changed or reset.
+
+**Done when:** Two hosts carry an approved storyline across episodes while
+keeping fiction separate from factual bulletins. Operators can reset a
+character, and late dialogue never stalls playback.
+
+## Phase 19 — Music library and programming insights
+
+- [ ] **Music library management (14).** Edit metadata, find duplicates,
+      identify missing artwork and scan automatically for new songs. Store
+      edits separately by default to preserve the read-only music mount.
+- [ ] **Listener-driven rotation (16).** Use requests and ratings to
+      influence Auto DJ within repeat limits and operator priorities.
+- [ ] **AI producer (51).** Review the day's programming, flag repetitive
+      announcements and suggest scheduling changes for operator approval.
+- [ ] **Time machine radio (52).** Build a show around a selected year
+      using library tracks, period presentation, verified historical
+      events and trivia.
+
+**Done when:** A new song appears automatically, a metadata correction
+survives a rescan and a year-based show uses eligible songs. Operators can
+review recommendations and explain how listener feedback affected rotation.
+
+## Phase 20 — Studio controls and station operations
+
+- [ ] **Commercial scheduling (21).** Schedule advertisements, sponsorships
+      and station promotions with frequency limits and proof-of-play logs.
+- [ ] **Professional studio layout (33).** Offer a dual-deck view with
+      waveforms, VU meters and a preview of the next transition.
+- [ ] **Multiple operator accounts (39).** Add administrator, DJ and
+      moderator roles. Enforce permissions on the server and log changes.
+
+**Done when:** A DJ can run a scheduled break from the studio view, a
+moderator can review requests without changing station settings and an
+administrator can verify access and playback records.
+
+## Phase 21 — Community and remote access
+
+- [ ] **Live chat (29).** Add moderated chat alongside the listener player
+      with reporting, rate limits and moderation tools.
+- [ ] **Discord integration (31).** Post now-playing updates, accept song
+      requests and restrict station commands to authorized roles.
+- [ ] **Home Assistant integration (44).** Expose station controls and
+      status, and route selected announcements to household speakers.
+- [ ] **Notifications (45).** Send actionable Discord, email or push
+      alerts for outages, low disk space and recovery. Group repeated alerts.
+- [ ] **Remote broadcasting (46).** Document HTTPS reverse proxy setup
+      and secure remote operator access. Keep internal AI services and
+      Icecast source credentials private.
+
+**Done when:** Test a remote session over HTTPS, role restrictions, chat
+moderation and a failure-and-recovery alert. Disconnect each integration
+and verify that local controls and broadcasting still work.
+
+## Phase 22 — Multiple stations
+
+- [ ] **Multiple radio stations (43).** Run several independent stations
+      from one installation. Separate queues, schedules, hosts, branding,
+      streams, settings and operator access. Set resource limits for shared
+      CPU and speech services.
+
+**Done when:** Two stations broadcast simultaneously to different Icecast
+mounts. Restarting one leaves the other on air. Verify access isolation and
+measure CPU, memory and missed announcements under concurrent load.
 
 ## First milestone decisions for review
 
