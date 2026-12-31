@@ -250,9 +250,10 @@ verification. Each phase has a test that defines when it is done.
    updates on that branch. Leave unrelated changes out of the PR.
 3. At the end of the phase, run `npm test`, check the phase's **Done when**
    criteria and record any outstanding verification.
-4. Push the branch and open one GitHub pull request into `main`. Include
-   the phase number, changes, test results and any deployment notes. Share
-   the PR link for review and wait for approval before merging.
+4. Push the branch. The separate `airwave-pr` agent reviews the diff and
+   verification evidence, reports blockers and opens one GitHub PR into
+   `main` with the phase number, changes, test results and deployment notes.
+5. Share the PR link and wait for the user's approval before merging.
 
 Keep features independently switchable. Test each phase on CPU-only Docker
 with Icecast and check that local mpv playback still works. Measure resource
