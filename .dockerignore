@@ -3,6 +3,8 @@
 !package-lock.json
 !server.mjs
 !station.mjs
+!analysis.mjs
+!programming.mjs
 !reliability.mjs
 !stream.mjs
 !voice.mjs

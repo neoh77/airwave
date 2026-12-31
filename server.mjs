@@ -8,6 +8,17 @@ import { createInterface } from 'node:readline'
 import { parseFile, selectCover } from 'music-metadata'
 import { demos, render } from './demo.mjs'
 import { Station } from './station.mjs'
+import { Analyzer, measureAudio } from './analysis.mjs'
+import {
+  defaults,
+  options,
+  annotation,
+  playlist,
+  matches,
+  choose,
+  gain,
+  fits,
+} from './programming.mjs'
 import { Broadcast } from './stream.mjs'
 import { VoiceCache, voices, migrateHosts } from './voice.mjs'
 import { Presenter } from './presenter.mjs'
@@ -22,6 +33,26 @@ const temp = mkdtempSync(join(tmpdir(), 'airwave-'))
 const config = process.env.AIRWAVE_CONFIG || '.airwave.json'
 const password = process.env.AIRWAVE_PASSWORD
 const settings = existsSync(config) ? JSON.parse(readFileSync(config)) : {}
+const analyzer = new Analyzer()
+let programming = settings.programming ?? defaults
+const notes = settings.notes ?? {}
+let playlists = settings.playlists ?? []
+const identity = (track) => track.path || `demo:${track.id}`
+const info = (track) => notes[identity(track)] ?? {}
+const needsAnalysis = (p) => p.intelligent || p.intros || p.normalize
+function analyze() {
+  analyzer.start(config + '.analysis', [...tracks, ...bumpers], needsAnalysis(programming), () => {
+    if (programming.intelligent && !station.started && restoredOffset === null && !playing)
+      station.replan()
+  })
+}
+function plan() {
+  const { intelligent, song, artist, album } = programming
+  const active = intelligent || song || artist || album
+  if (!active && !station.choose) return
+  station.choose = active ? (s) => choose(s, tracks, analyzer.results, programming) : null
+  station.replan()
+}
 const backups = new Backups(resolve(dirname(config), '.airwave-backups'))
 const silence = new SilenceWatch()
 migrateHosts(settings)
@@ -30,6 +61,12 @@ const voiceCache = new VoiceCache(
   process.env.KOKORO_URL,
 )
 const presenter = new Presenter(settings.presenter, voiceCache, join(temp, 'presenter.wav'))
+presenter.measureGain = (path) =>
+  programming.normalize
+    ? measureAudio(path)
+        .then(gain)
+        .catch(() => 0)
+    : 0
 presenter.studio = studioSettings(settings.studio ?? studioDefaults)
 presenter.setDescription(settings.announcerDescription ?? '')
 const audience = new Audience()
@@ -81,6 +118,9 @@ function stateFile(includePlayback = presenter.studio.resume) {
     : snapshot(station, getTrack, playing, emergency ? emergency.offset : offset)
   return {
     folder,
+    programming,
+    notes,
+    playlists,
     bumperFolder,
     presenter: presenter.config,
     announcerDescription: presenter.description,
@@ -127,6 +167,8 @@ async function scan(dir, list) {
           title: common.title || basename(path, extname(path)),
           artist: common.artist || 'Unknown artist',
           album: common.album || 'Unknown album',
+          genre: common.genres?.[0] || '',
+          year: common.year,
           duration: format.duration || 0,
         })
       } catch (e) {
@@ -175,6 +217,7 @@ async function load(input, isBumper = false, recovering = null) {
       bumpers = list
       bumperWarning = ''
       settings.bumperEvery = station.bumperEvery
+      analyze()
       revision++
       return
     }
@@ -188,6 +231,8 @@ async function load(input, isBumper = false, recovering = null) {
     revision++
     station = new Station(tracks.length)
     station.setAuto(settings.auto ?? true)
+    analyze()
+    plan()
     bumpers.forEach((track, index) => (track.id = tracks.length + index))
     if (bumpers.length) station.setBumpers(bumpers.length, settings.bumperEvery ?? 0)
     error = ''
@@ -341,7 +386,13 @@ function start(clip = null, offset = 0, backup = null) {
   error = ''
   presenter.live = clip
   const song = backup?.track ?? getTrack(station.current)
-  if (clip && broadcast && presenter.studio.duck && song.duration > clip.duration + 1)
+  if (
+    clip &&
+    broadcast &&
+    presenter.studio.duck &&
+    song.duration > clip.duration + 1 &&
+    (!programming.intros || fits(clip.duration, info(song), analyzer.results.get(song.path)))
+  )
     clip.mixed = true
   const track = clip && !clip.mixed ? clip : song
   if (!track) return checkpoint()
@@ -357,8 +408,19 @@ function start(clip = null, offset = 0, backup = null) {
       return
     }
   }
+  if (!backup && track === song && station.current < tracks.length) {
+    notes[identity(song)] = { ...info(song), played: Date.now() }
+    if (!presenter.studio.resume) {
+      try {
+        save()
+      } catch {
+        storageWarning = 'Could not save play history.'
+      }
+    }
+  }
+  const db = programming.normalize ? (track.gain ?? gain(analyzer.results.get(path))) : 0
   if (broadcast) {
-    broadcast.play(path, offset, clip?.mixed ? clip : null)
+    broadcast.play(path, offset, clip?.mixed ? clip : null, db)
     playing = true
     checkpoint()
     prepare()
@@ -373,6 +435,7 @@ function start(clip = null, offset = 0, backup = null) {
       '--audio-display=no',
       '--input-ipc-client=fd://3',
       `--volume=${volume}`,
+      ...(db ? [`--af=lavfi=[volume=${db}dB]`] : []),
       `--start=${offset}`,
       ...(process.env.AIRWAVE_TEST_AUDIO === 'null' ? ['--ao=null'] : []),
       '--',
@@ -390,7 +453,11 @@ function start(clip = null, offset = 0, backup = null) {
   lines.on('line', (line) => {
     if (child !== player) return
     const msg = JSON.parse(line)
-    if (msg.name === 'time-pos' && typeof msg.data === 'number') position = msg.data
+    if (msg.name === 'time-pos' && typeof msg.data === 'number') {
+      position = msg.data
+      // mpv may report its final pause position after the command checkpoint.
+      if (!playing) checkpoint()
+    }
     if (msg.name === 'duration' && msg.data) track.duration = msg.data
   })
   send('observe_property', 1, 'time-pos')
@@ -420,6 +487,42 @@ function action({ action, id, value, key, version }) {
   if (['add', 'select'].includes(action) && (!Number.isInteger(id) || !getTrack(id)))
     throw Error('Unknown track')
   switch (action) {
+    case 'programming': {
+      const previous = programming
+      programming = options(value)
+      presenter.job = null
+      if (needsAnalysis(previous) !== needsAnalysis(programming)) analyze()
+      if (
+        ['intelligent', 'artist', 'album', 'song'].some((key) => previous[key] !== programming[key])
+      )
+        plan()
+      save()
+      break
+    }
+    case 'annotate': {
+      const track = tracks[id]
+      if (!Number.isInteger(id) || !track) throw Error('Choose a song.')
+      notes[identity(track)] = { ...info(track), ...annotation(value, track.duration) }
+      save()
+      break
+    }
+    case 'playlist':
+    case 'deletePlaylist': {
+      const rule = playlist(value)
+      playlists = playlists.filter((p) => p.name !== rule.name)
+      if (action === 'playlist') playlists.push(rule)
+      save()
+      break
+    }
+    case 'queuePlaylist': {
+      const rule = playlist(value)
+      const songs = tracks.filter((t) => matches(t, info(t), rule))
+      if (!songs.length) throw Error('No matching tracks.')
+      station.queue = station.queue.filter((x) => !x.random)
+      for (const t of songs) station.queue.push({ id: t.id, key: ++station.sequence })
+      station.fill()
+      break
+    }
     case 'play':
       if (!tracks.length && folder && presenter.studio.fallback && !emergency) {
         playBackup()
@@ -606,6 +709,11 @@ const server = http.createServer(async (req, res) => {
         if (raw.length > 8192) throw Error('Request too long')
       }
       const body = JSON.parse(raw)
+      if (body.action === 'previewPlaylist') {
+        if (body.version !== revision) throw Error('Library changed. Reopen programming.')
+        const rule = playlist(body.value)
+        return reply(tracks.filter((t) => matches(t, info(t), rule)).map((t) => t.id))
+      }
       if (route === '/break-preview') {
         const studio = studioSettings(body.value)
         const show = body.shift === -1 ? null : studio.shows[body.shift]
@@ -635,6 +743,7 @@ const server = http.createServer(async (req, res) => {
         approved.set(track.voiceKey, { input, track })
         track.id = tracks.length + bumpers.length
         station.bumperCount = bumpers.push(track)
+        analyze()
         revision++
         save()
       } else if (body.action === 'removeVoice') {
@@ -645,6 +754,7 @@ const server = http.createServer(async (req, res) => {
         settings.bumperEvery = station.bumperEvery
         approved.delete(body.key)
         bumpers = remaining
+        analyze()
         bumpers.forEach((track, i) => (track.id = tracks.length + i))
         revision++
         save()
@@ -656,9 +766,17 @@ const server = http.createServer(async (req, res) => {
       return reply({})
     }
     if (route === '/models') return reply(await installed())
+    if (route === '/programming')
+      return reply({
+        revision,
+        programming,
+        playlists,
+        songs: tracks.map((t) => ({ ...info(t), ...analyzer.results.get(t.path) })),
+      })
     if (route === '/state')
       return reply({
         revision,
+        analysis: analyzer.status,
         folder,
         bumperFolder,
         bumperWarning,

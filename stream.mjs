@@ -56,8 +56,9 @@ export class Broadcast {
     this.onFailure = onFailure
   }
 
-  play(path, offset = 0, speech = null) {
+  play(path, offset = 0, speech = null, gain = this.gain ?? 0) {
     this.stopTrack()
+    this.gain = gain
     this.path = path
     this.position = offset
     const mix = speech
@@ -65,12 +66,13 @@ export class Broadcast {
           '-i',
           speech.path,
           '-filter_complex',
-          `[0:a:0]volume='0.16+0.84*clip((t-${speech.duration})/0.8,0,1)':eval=frame[bed];` +
-            '[bed][1:a:0]amix=inputs=2:duration=first:normalize=0[mix]',
+          `[0:a:0]volume=${gain}dB,volume='0.16+0.84*clip((t-${speech.duration})/0.8,0,1)':eval=frame[bed];` +
+            `[1:a:0]volume=${speech.gain ?? 0}dB[voice];` +
+            '[bed][voice]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.89:level=0:latency=1[mix]',
           '-map',
           '[mix]',
         ]
-      : ['-map', '0:a:0']
+      : ['-map', '0:a:0', ...(gain ? ['-af', `volume=${gain}dB`] : [])]
     const child = (this.decoder = ffmpeg(['-ss', String(offset), '-i', path, ...mix, ...pcm]))
     const fail = () => {
       if (child !== this.decoder) return

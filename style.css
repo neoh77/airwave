@@ -767,6 +767,37 @@ p {
 #previewBreak {
   color: var(--mint);
 }
+#programDialog {
+  width: min(94%, 510px);
+}
+#programDialog .limits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+#programDialog button {
+  font-size: 13px;
+  color: var(--mint);
+}
+#programDialog .actions {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#programNotice {
+  position: sticky;
+  bottom: 0;
+  background: #101318;
+  padding: 12px 24px;
+  margin: 0;
+  color: white;
+}
+#programNotice:empty { display: none; }
+#matches {
+  white-space: pre-line;
+  max-height: 220px;
+  overflow: auto;
+}
+#programDialog fieldset,
 #broadcastForm fieldset {
   border: 1px solid var(--edge);
   border-radius: 10px;
@@ -774,6 +805,7 @@ p {
   padding: 12px;
   min-width: 0;
 }
+#programDialog label,
 #broadcastForm label {
   display: block;
   font-size: 13px;
@@ -782,6 +814,7 @@ p {
 #broadcastForm .voiceOptions {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+#programDialog legend,
 #broadcastForm legend {
   color: var(--mint);
   font-weight: 600;
@@ -847,6 +880,8 @@ p {
 #announcerDescription,
 #studio textarea,
 #broadcastForm input:not([type='checkbox']),
+#programDialog select,
+#programDialog input:not([type='checkbox']),
 #broadcastForm select,
 #presenterForm input:not([type='checkbox']),
 #presenterForm select,

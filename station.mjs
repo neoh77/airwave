@@ -17,6 +17,10 @@ export class Station {
   fill() {
     if (!this.auto || !this.size) return
     while (this.queue.length < 4) {
+      if (this.choose) {
+        this.queue.push({ ...this.choose(this), key: ++this.sequence, random: true })
+        continue
+      }
       const recent = [this.current, ...this.queue.map((x) => x.id)]
         .filter((id) => id !== null && id < this.size)
         .slice(1 - this.size)
@@ -24,6 +28,10 @@ export class Station {
       while (this.size > 1 && recent.includes(id)) id = (id + 1) % this.size
       this.queue.push({ id, key: ++this.sequence, random: true })
     }
+  }
+  replan() {
+    this.queue = this.queue.filter((x) => !x.random)
+    this.fill()
   }
   setBumpers(count, every) {
     if (this.current !== null && this.current >= this.size)
@@ -69,19 +77,33 @@ export class Station {
     if (match >= 0) this.queue.splice(match, 1)
     const index = this.queue.findIndex((x) => x.random)
     this.queue.splice(index < 0 ? this.queue.length : index, 0, { id, key: ++this.sequence })
-    this.fill()
+    if (this.choose) this.replan()
+    else this.fill()
   }
   edit(key, action) {
     const index = this.queue.findIndex((x) => x.key === key)
     if (index < 0) return
     const [item] = this.queue.splice(index, 1)
-    if (action === 'promote') this.queue.unshift({ ...item, random: false })
-    this.fill()
+    if (action === 'promote') this.queue.unshift({ id: item.id, key: item.key, random: false })
+    if ((this.choose || !item.random) && action !== 'jump') this.replan()
+    else this.fill()
     return item.id
   }
-  select(id) {
-    if (this.started && this.current !== null) this.history.push(this.current)
-    if (this.history.length > 100) this.history.shift()
+  select(id, queued = false) {
+    if (this.started && this.current !== null) {
+      this.history.push(this.current)
+      // Keep the last 100 of each kind in playback order. Even back-to-back
+      // bumpers must never evict songs needed by a 100-song rotation rule.
+      const music = this.current < this.size
+      let count = 0
+      for (let i = this.history.length - 1; i >= 0; i--) {
+        if ((this.history[i] < this.size) !== music) continue
+        if (++count > 100) {
+          this.history.splice(i, 1)
+          break
+        }
+      }
+    }
     this.current = id ?? null
     if (id != null && id >= this.size) {
       this.lastBumper = id
@@ -89,10 +111,11 @@ export class Station {
     }
     this.started = id != null
     if (this.size > 1 && this.queue[0]?.random && this.queue[0].id === id) this.queue.shift()
-    this.fill()
+    if (this.choose && !queued && id < this.size) this.replan()
+    else this.fill()
   }
   next() {
-    this.select(this.queue.shift()?.id)
+    this.select(this.queue.shift()?.id, true)
   }
   previous() {
     if (!this.history.length) return

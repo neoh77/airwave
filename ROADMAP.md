@@ -307,19 +307,19 @@ See [Unattended operation](README.md#unattended-operation) for configuration.
 
 ## Phase 10 — Intelligent music programming
 
-- [ ] **Intelligent Auto DJ (9).** Analyze and cache BPM, genre, energy
+- [x] **Intelligent Auto DJ (9).** Analyze and cache BPM, genre, energy
       and musical key. Use them to choose compatible transitions while
       respecting manually queued songs.
-- [ ] **Music rotation rules (10).** Set repeat limits for songs, artists
+- [x] **Music rotation rules (10).** Set repeat limits for songs, artists
       and albums. Explain which rule was relaxed if a small library runs
       out of eligible tracks.
-- [ ] **Song intro detection (12).** Estimate the first vocal entrance
+- [x] **Song intro detection (12).** Estimate the first vocal entrance
       and finish presenter speech before it. Allow manual cue corrections
       and use a separate break when confidence is low.
-- [ ] **Automatic loudness normalization (13).** Measure loudness in LUFS
+- [x] **Automatic loudness normalization (13).** Measure loudness in LUFS
       and apply playback gain with peak protection to music, speech and
       bumpers. Preserve the source files.
-- [ ] **Smart playlists (15).** Build reusable rules for genre, decade,
+- [x] **Smart playlists (15).** Build reusable rules for genre, decade,
       rating and last-played date, with a preview of matching tracks.
 
 **Done when:** A mixed-library show demonstrates rotation rules, consistent

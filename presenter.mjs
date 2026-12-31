@@ -418,7 +418,16 @@ export class Presenter {
         return
       }
       await writeFile(this.path, wav, { mode: 0o600 })
-      job.clip = { path: this.path, duration, text: job.text, name: config.name, steps: job.steps }
+      const gain = await this.measureGain?.(this.path)
+      if (this.job !== job) return
+      job.clip = {
+        path: this.path,
+        duration,
+        text: job.text,
+        name: config.name,
+        steps: job.steps,
+        gain,
+      }
       report(`Transition ready · ${job.source} · ${duration.toFixed(1)}s of speech`)
       job.status = job.source === 'Template' ? 'Ready' : `Ready · ${job.source}`
     } catch {

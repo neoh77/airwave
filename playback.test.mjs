@@ -31,6 +31,10 @@ for (const streaming of [false, true])
           'lavfi',
           '-i',
           'sine=duration=1.5',
+          '-metadata',
+          'genre=Jazz',
+          '-metadata',
+          'date=1995',
           join(dir, name),
         ])
       }
@@ -88,12 +92,12 @@ for (const streaming of [false, true])
       const [output] = await once(server.stdout, 'data')
       const url = output.toString().trim().split(' ')[1]
       const get = async (path) => (await fetch(url + path)).json()
-      const act = async (action, value, id) => {
+      const act = async (action, value, id, key) => {
         const { revision } = await get('/state')
         const response = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, value, id, version: revision }),
+          body: JSON.stringify({ action, value, id, key, version: revision }),
         })
         assert.equal(response.status, 200)
       }
@@ -116,6 +120,18 @@ for (const streaming of [false, true])
         ['ident'],
       )
       assert.equal((await get('/library')).length, 2)
+      assert.equal((await get('/library'))[0].genre, 'Jazz')
+      const rule = { name: 'Jazz', genre: 'jazz', decade: 1990, rating: 4, before: '' }
+      await act('annotate', { cue: 0.5, rating: 5 }, 1)
+      await act('playlist', rule)
+      assert.deepEqual((await get('/programming')).playlists, [rule])
+      await act('queuePlaylist', rule)
+      assert.equal((await get('/state')).queue[0].id, 1)
+      await act('remove', undefined, undefined, (await get('/state')).queue[0].key)
+      const { programming } = await get('/programming')
+      await act('programming', { ...programming, normalize: true })
+      await until((s) => s.analysis === 'Analyzed 3/3 · 0 unavailable')
+      assert.ok((await get('/programming')).songs.every((song) => Number.isFinite(song.lufs)))
       await act('schedule', 1)
       await act('play')
       await until((s) => s.position > 0)

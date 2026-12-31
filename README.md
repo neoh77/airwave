@@ -217,6 +217,48 @@ listeners may hear the voice later because of stream buffering. Changing
 the next song clears the previous transition details. The station keeps
 no permanent activity log.
 
+## Music programming
+
+Open **Music programming** below the player. Matching, rotation, vocal
+protection and normalization start disabled. Changes affect upcoming playback.
+Local installations need FFmpeg with the `ebur128` filter for analysis.
+
+- **Match Auto DJ transitions** favors similar tempo, energy, key and tagged
+  genre. The station estimates BPM from rhythmic onsets, energy from transient
+  activity and major/minor key from pitch classes in the first minute.
+  Genre and year come from file tags. Missing values contribute no match bonus.
+  Manual picks and approved requests stay ahead of automatic picks.
+- **Rotation** sets a minimum of 0–100 intervening songs for each song,
+  artist and album. Zero disables that rule. Automatic picks consider recent
+  songs and the queue ahead of the pick. If necessary, the station relaxes
+  album separation first, then artist, then song. **Up next** identifies
+  violated rules. Unknown artist and album tags are ignored.
+- **Protect vocals** works with **Talk over the next song** in Icecast
+  broadcast settings. The detector looks for a sustained change in pitched
+  vocal-band sound within the first minute. Instruments can resemble voices
+  and early vocals can be missed. Check the estimate in **Song details**.
+  Set a manual first-vocal cue in seconds, clear it to restore detection,
+  or enter zero to force a separate break. Speech must fit with one second
+  to spare. Short or uncertain intros use a separate break.
+- **Normalize** uses full-file stereo integrated loudness and true peak for
+  music, bumpers and prepared speech. The target is −16 LUFS, with a −2 dBTP
+  ceiling and at most 12 dB of boost. Dynamic tracks may stay quieter.
+  The Icecast speech mix also has an output limiter. Files are never rewritten.
+- **Smart playlists** combine exact genre (case insensitive), starting year
+  of a decade, minimum rating and an exclusive UTC date. Empty fields match
+  anything. Unplayed songs match the date filter. Set ratings in **Song details**
+  (0 means unrated). Preview the matches, save under a reusable name or queue
+  the current matches in library order. Saving under the same name replaces
+  the rule. Ratings, cues and last-started timestamps follow file paths.
+
+Analysis runs one file at a time in the background when matching, normalization
+or vocal protection is enabled. Rescan after replacing files. The disposable
+cache next to the station settings (`.analysis` suffix) uses path, size and
+modification time. It can be rebuilt after a restore. During analysis or on
+failure, tracks remain playable at their original level. Generated demo
+tracks have no file analysis. Ratings, cues, history and playlists live in
+the station settings and are included in scheduled backups.
+
 ## Advanced broadcast settings
 
 Open **Broadcast settings** under the player. Each feature starts disabled.
