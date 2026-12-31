@@ -90,8 +90,20 @@ export class Station {
     return item.id
   }
   select(id, queued = false) {
-    if (this.started && this.current !== null) this.history.push(this.current)
-    if (this.history.length > 100) this.history.shift()
+    if (this.started && this.current !== null) {
+      this.history.push(this.current)
+      // Keep the last 100 of each kind in playback order. Even back-to-back
+      // bumpers must never evict songs needed by a 100-song rotation rule.
+      const music = this.current < this.size
+      let count = 0
+      for (let i = this.history.length - 1; i >= 0; i--) {
+        if ((this.history[i] < this.size) !== music) continue
+        if (++count > 100) {
+          this.history.splice(i, 1)
+          break
+        }
+      }
+    }
     this.current = id ?? null
     if (id != null && id >= this.size) {
       this.lastBumper = id

@@ -67,6 +67,23 @@ test('Auto DJ handles missing data, bumpers and impossible rules', () => {
   }
 })
 
+test('a bumper after every song preserves the full 100-song rotation window', () => {
+  const s = setup(101, { song: 100 })
+  s.setBumpers(1, 1)
+  s.started = true
+  const played = []
+  for (let i = 0; i < 250; i++) {
+    assert.ok(!played.slice(-100).includes(s.current))
+    played.push(s.current)
+    s.finish()
+    assert.equal(s.current, 101)
+    assert.equal(s.queue[0].relaxed, '')
+    s.finish()
+  }
+  assert.deepEqual(s.history.filter(id => id < s.size), played.slice(-100))
+  assert.equal(s.history.length, 200)
+})
+
 test('playlist filters combine tagged fields, optional rating and UTC last played', () => {
   const rule = playlist({
     name: 'Soul',
