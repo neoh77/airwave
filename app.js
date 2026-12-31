@@ -142,7 +142,7 @@ function row(track, index, item) {
   return `<div class="track ${active ? 'current' : ''}">
     <span class="num">${active ? icon('audio-lines') : index + 1}</span>
     <button class="song" data-action="${item ? 'jump' : 'select'}" ${key} title="Play ${escape(title)} now">
-      ${cover(id)}<span>${escape(title)}<small>${track.voiceKey ? `AI · ${escape(artist)}` : track.bumper ? 'Station bumper' : escape(artist)}</small></span>
+      ${cover(id)}<span>${escape(title)}<small>${item?.relaxed ? `Rotation relaxed: ${escape(item.relaxed)}` : track.voiceKey ? `AI · ${escape(artist)}` : track.bumper ? 'Station bumper' : escape(artist)}</small></span>
     </button>
     ${item ? '' : `<span class="album">${escape(album)}</span>`}
     <time>${time(duration)}</time>
@@ -318,6 +318,19 @@ function update(next) {
     $('#connection').textContent = `Icecast: ${stream.status}`
   }
   state = next
+  if (programDialog.open && old.revision !== next.revision) {
+    programDialog.close()
+    toast('Library changed. Reopen music programming.')
+  }
+  $('#analysisStatus').textContent = next.analysis || 'Analysis idle'
+  if (
+    $('#programDialog').open &&
+    next.analysis !== old.analysis &&
+    next.analysis?.startsWith('Analyzed')
+  )
+    readProgramming()
+      .then(() => showSong(false))
+      .catch(programError)
   if (stream) {
     if (listening && stream.status === 'Connected' && !monitor.hasAttribute('src')) startListening()
     showMonitor()
@@ -884,6 +897,130 @@ $('#approve').onclick = async () => {
   } catch (e) {
     $('#voiceStatus').textContent = e.message
     $('#approve').disabled = !previewInput
+  }
+}
+const programDialog = $('#programDialog')
+const songChoice = $('#songChoice')
+const rules = $('#savedRules')
+const notice = $('#programNotice')
+let programData
+function programError(e) {
+  notice.textContent = e.message
+}
+async function readProgramming() {
+  const data = await (await fetch('/programming')).json()
+  if (data.revision !== state.revision) throw Error('Library changed. Reopen music programming.')
+  programData = data
+}
+function showSong(reset = true) {
+  const track = library[+songChoice.value]
+  const song = programData.songs[+songChoice.value]
+  if (!song || !track) return
+  const fields = $('#songForm').elements
+  if (reset) {
+    fields.cue.value = song.cue ?? ''
+    fields.rating.value = song.rating ?? 0
+    fields.cue.max = track.duration
+  }
+  $('#features').textContent = [
+    track.genre,
+    track.year,
+    song.bpm && `${song.bpm} BPM`,
+    song.key,
+    song.energy != null && `Energy ${song.energy}/100`,
+    song.lufs != null && `${song.lufs} LUFS · ${song.peak} dBTP`,
+    song.confident ? `Estimated vocal ${song.intro}s` : 'Vocal entrance uncertain',
+    song.played && `Played ${new Date(song.played).toLocaleString()}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+function showRules(name = '') {
+  rules.replaceChildren(
+    new Option('New playlist', ''),
+    ...programData.playlists.map((p) => new Option(p.name, p.name)),
+  )
+  rules.value = name
+  rules.onchange()
+}
+rules.onchange = () => {
+  const rule = programData.playlists.find((p) => p.name === rules.value)
+  for (const key of ['name', 'genre', 'decade', 'rating', 'before'])
+    $('#playlistForm').elements.namedItem(key).value = rule?.[key] || ''
+  $('#matches').textContent = ''
+}
+songChoice.onchange = () => showSong()
+$('#closeProgram').onclick = () => programDialog.close()
+$('#openProgramming').onclick = async () => {
+  try {
+    await readProgramming()
+    for (const [key, value] of Object.entries(programData.programming)) {
+      const field = $('#programForm').elements[key]
+      field[field.type === 'checkbox' ? 'checked' : 'value'] = value
+    }
+    songChoice.replaceChildren(
+      ...library.slice(0, state.size).map((t) => new Option(`${t.artist} · ${t.title}`, t.id)),
+    )
+    $('#songForm').hidden = !state.size
+    if (state.current != null && state.current < state.size) songChoice.value = state.current
+    showSong()
+    showRules()
+    notice.textContent = ''
+    programDialog.showModal()
+  } catch (e) {
+    toast(e.message)
+  }
+}
+programDialog.onsubmit = async (e) => {
+  e.preventDefault()
+  const form = e.target
+  const value = {}
+  for (const field of form.elements) {
+    if (!field.name) continue
+    value[field.name] =
+      field.type === 'checkbox'
+        ? field.checked
+        : field.type === 'number'
+          ? field.name === 'cue' && !field.value
+            ? null
+            : +field.value
+          : field.value
+  }
+  const action =
+    form.id === 'programForm'
+      ? 'programming'
+      : form.id === 'songForm'
+        ? 'annotate'
+        : e.submitter.value
+  const version = programData.revision
+  try {
+    if (action === 'previewPlaylist') {
+      const res = await fetch('/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, version, value }),
+      })
+      const result = await res.json()
+      if (!res.ok) throw Error(result.error)
+      $('#matches').textContent = result
+        .map((id) => `${library[id].artist} · ${library[id].title}`)
+        .join('\n')
+      notice.textContent = `${result.length} matching tracks`
+      return
+    }
+    await command(action, { version, value, id: +songChoice.value })
+    await readProgramming()
+    if (action === 'playlist' || action === 'deletePlaylist')
+      showRules(action === 'playlist' ? value.name.trim() : '')
+    showSong(false)
+    notice.textContent =
+      action === 'queuePlaylist'
+        ? 'Matching songs queued'
+        : action === 'deletePlaylist'
+          ? 'Playlist deleted'
+          : 'Saved'
+  } catch (e) {
+    programError(e)
   }
 }
 await refresh()

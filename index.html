@@ -70,6 +70,7 @@
       <div id="error" role="alert" hidden></div>
       <p id="recovery" role="status" hidden></p>
       <div class="stationTools">
+        <button id="openProgramming"><i data-icon="list-music"></i>Music programming</button>
         <button id="openBroadcast"><i data-icon="sliders-horizontal"></i>Broadcast settings</button>
         <button id="stopStation" data-action="stop" title="Stop playback and reset the track position"><i data-icon="square"></i>Stop</button>
         <span id="showTitle"></span>
@@ -117,7 +118,7 @@
         <section>
           <div class="heading">
             <h2>Up next</h2>
-            <button id="auto" role="switch" title="Automatically fill the queue with random songs">
+            <button id="auto" role="switch" title="Automatically fill the queue">
               <i data-icon="shuffle"></i>Auto DJ<b></b>
             </button>
           </div>
@@ -222,6 +223,65 @@
           <button id="savePresenter">Save settings</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="programDialog" aria-labelledby="programTitle">
+      <form id="programForm">
+        <div class="heading">
+          <h2 id="programTitle">Music programming</h2>
+          <button type="button" id="closeProgram" aria-label="Close"><i data-icon="x"></i></button>
+        </div>
+        <fieldset>
+          <legend>Playback</legend>
+          <label><input name="intelligent" type="checkbox"> Match Auto DJ transitions</label>
+          <label><input name="normalize" type="checkbox"> Normalize to −16 LUFS with peak protection</label>
+          <label><input name="intros" type="checkbox"> Protect vocals during Icecast presenter ducking</label>
+          <p>Unknown or short intros use a separate break. Enable ducking in Broadcast settings to talk over music.</p>
+          <p id="analysisStatus"></p>
+        </fieldset>
+        <fieldset>
+          <legend>Auto DJ rotation</legend>
+          <p>Minimum intervening songs (0 disables). Manual picks take priority.</p>
+          <div class="limits">
+            <label>Song<input name="song" type="number" min="0" max="100" required></label>
+            <label>Artist<input name="artist" type="number" min="0" max="100" required></label>
+            <label>Album<input name="album" type="number" min="0" max="100" required></label>
+          </div>
+        </fieldset>
+        <button>Apply programming</button>
+      </form>
+      <form id="songForm">
+        <fieldset>
+          <legend>Song details</legend>
+          <select id="songChoice" aria-label="Song"></select>
+          <p id="features"></p>
+          <div class="voiceOptions">
+            <label>Vocal cue (seconds)<input name="cue" type="number" step="any" min="0" placeholder="Automatic"></label>
+            <label>Rating (0–5)<input name="rating" type="number" min="0" max="5" required></label>
+          </div>
+          <button>Save song</button>
+        </fieldset>
+      </form>
+      <form id="playlistForm">
+        <fieldset>
+          <legend>Smart playlists</legend>
+          <select id="savedRules" aria-label="Saved playlists"></select>
+          <label>Name<input name="name" maxlength="60" required></label>
+          <label>Genre<input name="genre" maxlength="60" placeholder="Any"></label>
+          <div class="voiceOptions">
+            <label>Decade<input name="decade" type="number" min="0" max="9990" step="10" placeholder="e.g. 1990"></label>
+            <label>Min. rating<input name="rating" type="number" min="0" max="5" placeholder="Any"></label>
+          </div>
+          <label>Last played before (UTC, includes unplayed)<input name="before" type="date"></label>
+          <div class="actions">
+            <button value="previewPlaylist">Preview</button>
+            <button value="playlist">Save</button>
+            <button value="queuePlaylist">Queue all</button>
+            <button value="deletePlaylist">Delete</button>
+          </div>
+          <p id="matches"></p>
+        </fieldset>
+      </form>
+      <p id="programNotice" role="status"></p>
     </dialog>
     <dialog id="broadcastDialog" aria-labelledby="broadcastTitle">
       <form id="broadcastForm">

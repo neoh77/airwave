@@ -21,7 +21,11 @@ export function snapshot(station, getTrack, playing, position) {
     position,
     started: station.started,
     current: key(station.current),
-    queue: station.queue.map((item) => ({ track: key(item.id), random: !!item.random })),
+    queue: station.queue.map((item) => ({
+      track: key(item.id),
+      random: !!item.random,
+      ...(item.relaxed && { relaxed: item.relaxed }),
+    })),
     history: station.history.map(key),
     songsSinceBumper: station.songsSinceBumper,
   }
@@ -35,6 +39,7 @@ export function restore(station, library, saved) {
       key: ++station.sequence,
       id: ids.get(item.track),
       random: item.random,
+      ...(item.relaxed && { relaxed: item.relaxed }),
     }))
   station.history = saved.history.filter((key) => ids.has(key)).map((key) => ids.get(key))
   station.songsSinceBumper = saved.songsSinceBumper
