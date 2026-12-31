@@ -737,6 +737,10 @@ p {
   font-weight: 650;
   padding: 11px 16px;
 }
+#recovery,
+#stopStation {
+  color: #ffc683;
+}
 .stationTools {
   display: flex;
   gap: 12px;

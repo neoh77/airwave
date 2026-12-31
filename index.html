@@ -68,8 +68,10 @@
         </div>
       </details>
       <div id="error" role="alert" hidden></div>
+      <p id="recovery" role="status" hidden></p>
       <div class="stationTools">
         <button id="openBroadcast"><i data-icon="sliders-horizontal"></i>Broadcast settings</button>
+        <button id="stopStation" data-action="stop" title="Stop playback and reset the track position"><i data-icon="square"></i>Stop</button>
         <span id="showTitle"></span>
         <span id="listeners"></span>
         <button id="review">Requests</button>
@@ -227,8 +229,18 @@
           <h2 id="broadcastTitle">Broadcast settings</h2>
           <button type="button" aria-label="Close" id="closeBroadcast"><i data-icon="x"></i></button>
         </div>
+        <fieldset>
+          <legend>Unattended operation</legend>
+          <label><input name="resume" type="checkbox" /> Restore queue and resume after restart</label>
+          <p>Only resumes if playing before shutdown. Pause or Stop keeps the station off air.</p>
+          <label><input name="fallback" type="checkbox" /> Play the built-in emergency playlist if the music library fails</label>
+          <label>Back up settings every (hours, 0 disables)<input name="backupHours" type="number" min="0" max="168" required /></label>
+          <p id="backupStatus"></p>
+        </fieldset>
         <fieldset id="mixing">
           <legend>Icecast</legend>
+          <label>Silence warning (5–300 seconds, 0 disables)<input name="silenceSeconds" type="number" min="0" max="300" required /></label>
+          <label><input name="skipSilence" type="checkbox" /> Skip on silence (up to twice in five minutes)</label>
           <label>Crossfade seconds (0 disables)<input name="crossfade" type="number" min="0" max="10" required /></label>
           <label><input name="duck" type="checkbox" /> Talk over the next song at reduced volume</label>
           <label><input name="stats" type="checkbox" /> Show listener count and peak</label>

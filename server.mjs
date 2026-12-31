@@ -1,7 +1,7 @@
 import http from 'node:http'
 import { spawn } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
-import { opendir, realpath } from 'node:fs/promises'
+import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { opendir, realpath, access, stat } from 'node:fs/promises'
 import { tmpdir, homedir, networkInterfaces } from 'node:os'
 import { join, resolve, basename, extname, dirname } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -14,6 +14,7 @@ import { Presenter } from './presenter.mjs'
 import { showAt, studioSettings, studioDefaults } from './studio.mjs'
 import { Audience } from './audience.mjs'
 import { installed } from './scripts.mjs'
+import { Backups, SilenceWatch, snapshot, restore, writeSettings } from './reliability.mjs'
 
 const broadcast = process.env.ICECAST_URL ? new Broadcast(process.env, finish, failed) : null
 
@@ -21,6 +22,8 @@ const temp = mkdtempSync(join(tmpdir(), 'airwave-'))
 const config = process.env.AIRWAVE_CONFIG || '.airwave.json'
 const password = process.env.AIRWAVE_PASSWORD
 const settings = existsSync(config) ? JSON.parse(readFileSync(config)) : {}
+const backups = new Backups(resolve(dirname(config), '.airwave-backups'))
+const silence = new SilenceWatch()
 migrateHosts(settings)
 const voiceCache = new VoiceCache(
   resolve(dirname(config), '.airwave-voice'),
@@ -62,22 +65,49 @@ let player,
   playing = false,
   position = 0,
   error = ''
+let emergency = null,
+  backupIndex = 0,
+  pending = null,
+  restoredOffset = null
+let storageWarning = '',
+  lastSkip = 0
+function playbackPosition() {
+  return restoredOffset ?? broadcast?.position ?? position
+}
+function stateFile(includePlayback = presenter.studio.resume) {
+  const offset = presenter.live && !presenter.live.mixed ? 0 : playbackPosition()
+  const playback = pending
+    ? { ...pending, playing: emergency ? playing : pending.playing }
+    : snapshot(station, getTrack, playing, emergency ? emergency.offset : offset)
+  return {
+    folder,
+    bumperFolder,
+    presenter: presenter.config,
+    announcerDescription: presenter.description,
+    studio: presenter.studio,
+    stationIds: [...approved.values()].map(({ input }) => input),
+    bumperEvery: settings.bumperEvery ?? 0,
+    volume,
+    auto: pending ? (settings.auto ?? true) : station.auto,
+    playback: includePlayback ? playback : undefined,
+  }
+}
 function save() {
-  writeFileSync(
-    config,
-    JSON.stringify({
-      folder,
-      bumperFolder,
-      presenter: presenter.config,
-      announcerDescription: presenter.description,
-      studio: presenter.studio,
-      stationIds: [...approved.values()].map(({ input }) => input),
-      bumperEvery: settings.bumperEvery ?? 0,
-      volume,
-      auto: station.auto,
-    }),
-    { mode: 0o600 },
-  )
+  writeSettings(config, stateFile())
+  storageWarning = ''
+}
+function checkpoint() {
+  if (!presenter.studio.resume) return
+  try {
+    save()
+  } catch (e) {
+    storageWarning = 'Playback checkpoint failed. Check storage and permissions.'
+    console.warn(storageWarning, e.message)
+  }
+}
+function scheduledBackup() {
+  if (presenter.studio.backupHours)
+    void backups.run(stateFile(true), [...approved.values()], presenter.studio.backupHours)
 }
 async function scan(dir, list) {
   for await (const file of await opendir(dir)) {
@@ -105,7 +135,7 @@ async function scan(dir, list) {
     }
   }
 }
-async function load(input, isBumper = false) {
+async function load(input, isBumper = false, recovering = null) {
   if (scanning) throw Error('A scan is already running.')
   scanning = true
   try {
@@ -118,7 +148,7 @@ async function load(input, isBumper = false) {
         throw Error('Cannot open this folder on the station computer.')
       }
       const other = isBumper ? folder : bumperFolder
-      if (join(dir, '/').startsWith(join(voiceCache.dir, '/')))
+      if ([voiceCache.dir, backups.root].some((root) => join(dir, '/').startsWith(join(root, '/'))))
         throw Error('Private previews cannot be scanned as a library.')
       if (
         other &&
@@ -148,7 +178,9 @@ async function load(input, isBumper = false) {
       revision++
       return
     }
+    if (recovering && (recovering !== emergency || !playing)) return false
     stop()
+    pending = null
     presenter.reset()
     tracks = list
     audience.pending = []
@@ -159,6 +191,7 @@ async function load(input, isBumper = false) {
     bumpers.forEach((track, index) => (track.id = tracks.length + index))
     if (bumpers.length) station.setBumpers(bumpers.length, settings.bumperEvery ?? 0)
     error = ''
+    return true
   } finally {
     scanning = false
   }
@@ -167,6 +200,9 @@ function send(...command) {
   player?.stdio[3].write(JSON.stringify({ command }) + '\n')
 }
 function stop() {
+  emergency = null
+  restoredOffset = null
+  silence.reset()
   presenter.job = null
   presenter.live = null
   broadcast?.stopTrack()
@@ -176,6 +212,7 @@ function stop() {
   position = 0
 }
 function prepare() {
+  if (emergency) return
   if (presenter.live?.mixed && broadcast.position >= presenter.live.duration) presenter.live = null
   if (playing && !presenter.live && presenter.config.enabled)
     void presenter.prepare(station, tracks, broadcast?.position ?? position)
@@ -183,6 +220,20 @@ function prepare() {
 setInterval(prepare, 500).unref()
 
 if (broadcast) {
+  broadcast.onFrame = (active, chunk) => {
+    const { silenceSeconds, skipSilence } = presenter.studio
+    const recover =
+      skipSilence && (station.queue.length > 0 || (presenter.studio.fallback && folder))
+    const skip = silence.observe(chunk, active && playing ? silenceSeconds : 0, recover)
+    if (silence.frames === silenceSeconds * 50 && silenceSeconds) console.warn(silence.warning)
+    if (!skip) return
+    lastSkip = Date.now()
+    if (emergency || !station.queue.length) playBackup()
+    else {
+      if (!presenter.live || presenter.live.mixed) station.next()
+      start()
+    }
+  }
   broadcast.onMixEnd = () => {
     presenter.live = null
   }
@@ -191,6 +242,7 @@ if (broadcast) {
     const current = tracks[station.current]
     const next = tracks[station.queue[0]?.id]
     if (
+      emergency ||
       !seconds ||
       presenter.live ||
       presenter.eligible(station) ||
@@ -205,12 +257,76 @@ if (broadcast) {
   }
 }
 
+// Keep the primary queue intact while playing the bundled local playlist.
+// No library rescan or network request runs on the audio clock.
+function playBackup(offset = emergency?.offset ?? playbackPosition()) {
+  const track = demos[backupIndex++ % demos.length]
+  const backup = { track, offset, failedVersion: emergency?.failedVersion }
+  const path = getTrack(station.current)?.path
+  // A readable file can still fail to decode. Don't keep cutting away from
+  // emergency audio to retry the same bad file until it has been replaced.
+  if (!emergency && path) {
+    backup.failedVersion = stat(path)
+      .then((file) => file.mtimeMs)
+      .catch(() => null)
+  }
+  start(null, 0, backup)
+}
+async function retryLibrary() {
+  if (!emergency || !playing || scanning) return
+  const active = emergency
+  if (!tracks.length) {
+    const saved = pending
+    try {
+      if (!(await load(folder, false, active))) return
+    } catch {
+      return
+    }
+    if (saved) restorePlayback({ ...saved, playing: true })
+    else start()
+  } else {
+    const song = getTrack(station.current)
+    if (!song?.path) return
+    const modified = await stat(song.path)
+      .then((file) => file.mtimeMs)
+      .catch(() => null)
+    const advance = modified === null || modified === (await active.failedVersion)
+    if (advance) {
+      const entry = station.queue[0]
+      const next = getTrack(entry?.id)
+      if (!next?.path || next.bumper) return
+      try {
+        await access(next.path)
+      } catch {
+        return
+      }
+      if (station.queue[0] !== entry || next.path === song.path) return
+    }
+    if (emergency !== active || !playing || scanning) return
+    if (advance) station.next()
+    start(null, advance ? 0 : active.offset)
+  }
+}
 function failed(message) {
   if (presenter.live) return start()
+  if (
+    !emergency &&
+    playing &&
+    folder &&
+    presenter.studio.fallback &&
+    station.current !== null &&
+    station.current < station.size
+  ) {
+    console.warn(message, 'Switching to the emergency playlist.')
+    playBackup()
+    return
+  }
   stop()
   error = message
+  checkpoint()
 }
 function finish() {
+  if (emergency) return playBackup()
   // Reserve the actual next song before going on mic. Queue edits during
   // the break apply after that song, and speech never counts as a song.
   if (presenter.live?.mixed) presenter.live = null
@@ -219,21 +335,32 @@ function finish() {
   station.finish()
   start(clip)
 }
-function start(clip = null) {
+function start(clip = null, offset = 0, backup = null) {
   stop()
+  emergency = backup
   error = ''
   presenter.live = clip
-  const song = getTrack(station.current)
+  const song = backup?.track ?? getTrack(station.current)
   if (clip && broadcast && presenter.studio.duck && song.duration > clip.duration + 1)
     clip.mixed = true
   const track = clip && !clip.mixed ? clip : song
-  if (!track) return
+  if (!track) return checkpoint()
   station.started = true
   const path = track.path || join(temp, `${track.id}.wav`)
-  if (!track.path && !existsSync(path)) render(track, path)
+  if (!track.path && !existsSync(path)) {
+    try {
+      render(track, path)
+    } catch {
+      stop()
+      error = 'Unable to prepare local audio. Check temporary storage.'
+      checkpoint()
+      return
+    }
+  }
   if (broadcast) {
-    broadcast.play(path, 0, clip?.mixed ? clip : null)
+    broadcast.play(path, offset, clip?.mixed ? clip : null)
     playing = true
+    checkpoint()
     prepare()
     return
   }
@@ -246,6 +373,7 @@ function start(clip = null) {
       '--audio-display=no',
       '--input-ipc-client=fd://3',
       `--volume=${volume}`,
+      `--start=${offset}`,
       ...(process.env.AIRWAVE_TEST_AUDIO === 'null' ? ['--ao=null'] : []),
       '--',
       path,
@@ -253,6 +381,8 @@ function start(clip = null) {
     { stdio: ['ignore', 'ignore', 'inherit', 'pipe'] },
   ))
   playing = true
+  position = offset
+  checkpoint()
   prepare()
   child.stdio[3].on('error', () => {})
   const lines = createInterface({ input: child.stdio[3] })
@@ -280,12 +410,21 @@ function start(clip = null) {
     finish()
   })
 }
+function restorePlayback(saved) {
+  const result = restore(station, [...tracks, ...bumpers], saved)
+  if (result.playing) start(null, result.offset)
+  else restoredOffset = result.offset
+}
 function action({ action, id, value, key, version }) {
   if (version !== revision) throw Error('Library changed. Please try again.')
   if (['add', 'select'].includes(action) && (!Number.isInteger(id) || !getTrack(id)))
     throw Error('Unknown track')
   switch (action) {
     case 'play':
+      if (!tracks.length && folder && presenter.studio.fallback && !emergency) {
+        playBackup()
+        break
+      }
       if (player || broadcast?.decoder) {
         if (broadcast) broadcast.paused = false
         send('set_property', 'pause', false)
@@ -296,19 +435,31 @@ function action({ action, id, value, key, version }) {
           (!station.started && station.queue[0] && !station.queue[0].random)
         )
           station.next()
-        start()
+        start(null, restoredOffset ?? 0)
       }
       break
     case 'pause':
       if (broadcast) broadcast.paused = true
       send('set_property', 'pause', true)
       playing = false
+      silence.reset()
+      if (pending) pending.playing = false
+      break
+    case 'stop':
+      stop()
+      station.started = false
+      lastSkip = 0
+      if (pending) Object.assign(pending, { playing: false, started: false, position: 0 })
       break
     case 'select':
       station.select(id)
       start()
       break
     case 'next':
+      if (emergency) {
+        playBackup()
+        break
+      }
       if (presenter.live?.mixed) {
         broadcast.play(broadcast.path, broadcast.position)
         presenter.live = null
@@ -365,8 +516,16 @@ function action({ action, id, value, key, version }) {
       if (!studio.requests) audience.pending = []
       presenter.job = null
       presenter.studio = studio
+      silence.reset()
+      lastSkip = 0
+      if (!studio.backupHours) backups.warning = ''
+      if (!studio.fallback && emergency) {
+        stop()
+        if (pending) pending.playing = false
+      }
       measure()
       save()
+      scheduledBackup()
       break
     }
     case 'acceptRequest':
@@ -382,11 +541,18 @@ function action({ action, id, value, key, version }) {
       break
     case 'seek':
       if (!Number.isFinite(value) || value < 0) break
+      if (restoredOffset !== null) {
+        restoredOffset = Math.min(value, getTrack(station.current)?.duration || 0)
+        break
+      }
       if (broadcast?.decoder) {
         if (presenter.live?.mixed) presenter.live = null
         broadcast.play(
           broadcast.path,
-          Math.min(value, (presenter.live || getTrack(station.current)).duration || value),
+          Math.min(
+            value,
+            (emergency?.track || presenter.live || getTrack(station.current)).duration || value,
+          ),
         )
         broadcast.paused = !playing
       } else send('seek', value, 'absolute+exact')
@@ -486,6 +652,7 @@ const server = http.createServer(async (req, res) => {
         await load(body.value.trim(), body.action === 'loadBumpers')
         save()
       } else action(body)
+      checkpoint()
       return reply({})
     }
     if (route === '/models') return reply(await installed())
@@ -508,7 +675,9 @@ const server = http.createServer(async (req, res) => {
           config: presenter.config,
           remaining: Math.max(1, presenter.config.every - presenter.completed),
           status: presenter.job?.status || presenter.notice,
-          activity: presenter.activity(station, playing),
+          activity: emergency
+            ? { stage: 'idle', message: 'Presenter suspended during emergency playback' }
+            : presenter.activity(station, playing),
           live: presenter.live && {
             name: presenter.live.name,
             text: presenter.live.text,
@@ -518,7 +687,21 @@ const server = http.createServer(async (req, res) => {
         },
         scanning,
         playing,
-        position: broadcast?.position ?? position,
+        position: playbackPosition(),
+        emergency: emergency?.track ?? null,
+        lastBackup: backups.last,
+        recovery: [
+          storageWarning,
+          backups.warning,
+          silence.warning,
+          emergency
+            ? 'Emergency playlist active. Checking the primary library every 15 seconds.'
+            : Date.now() - lastSkip < 60000
+              ? 'Skipped unexpected silence.'
+              : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
         stream: broadcast && {
           url: broadcast.listener.href,
           status: broadcast.status,
@@ -574,6 +757,19 @@ if (bumperFolder || approved.size) {
     bumperWarning = `Bumper folder disabled: ${e.message}`
   }
 }
+if (presenter.studio.resume && settings.playback && folder === settings.folder) {
+  if (tracks.length) restorePlayback(settings.playback)
+  else {
+    pending = settings.playback
+    if (pending.playing && presenter.studio.fallback) playBackup(pending.position)
+  }
+}
+setInterval(() => {
+  if (playing) checkpoint()
+}, 5000).unref()
+setInterval(retryLibrary, 15000).unref()
+setInterval(scheduledBackup, 60000).unref()
+scheduledBackup()
 const host = process.env.HOST || '0.0.0.0'
 if (requestPort) {
   const requests = audience.server(() => ({ enabled: presenter.studio.requests, tracks, revision }))
@@ -585,7 +781,7 @@ server.listen(Number(process.env.PORT || 3000), host, () => {
   console.log(`Airwave: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`)
   console.error(
     broadcast ? `Icecast listener URL: ${broadcast.listener.href}` : 'Output: local mpv',
-    `\nLoaded ${tracks.length} tracks and ${bumpers.length} bumpers. Press Play to start.`,
+    `\nLoaded ${tracks.length} tracks and ${bumpers.length} bumpers. ${playing ? 'Resuming playback.' : 'Press Play to start.'}`,
   )
   if (error || bumperWarning) console.warn(error, bumperWarning)
   if (host === '0.0.0.0') {
@@ -597,6 +793,7 @@ server.listen(Number(process.env.PORT || 3000), host, () => {
 })
 for (const signal of ['SIGINT', 'SIGTERM'])
   process.on(signal, () => {
+    checkpoint()
     stop()
     broadcast?.close()
     rmSync(temp, { recursive: true, force: true })

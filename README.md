@@ -36,9 +36,70 @@ From your workstation, run `ssh -N -L 3000:127.0.0.1:3000 user@vm` with your VM 
 
 - `docker compose logs --tail=80 airwave icecast kokoro` shows startup and connection errors. Health checks verify the Icecast status endpoint, authenticated dashboard and voice worker. A healthy station can be idle. Exited services restart automatically unless explicitly stopped; an unhealthy status alone does not restart them.
 - After editing `.env`, run `docker compose up -d`. For upgrades, back up `.env` and the settings file (`docker compose cp airwave:/data/station.json ./station-backup.json` after saving settings), update the checkout, then run `docker compose build --pull` and `docker compose up -d`.
-- The named `station` volume preserves settings across restarts and `docker compose down`. Keep the same Compose project name. **`docker compose down -v` deletes the settings volume.** To recover a backup, copy it back as the application user: `docker compose exec -T airwave sh -c 'umask 077; cat > /data/station.json' < ./station-backup.json`, then `docker compose restart airwave`.
-- Playback waits for **Play** after an Airwave restart. The queue and playback position are temporary. If a folder fails to load, check `docker compose exec airwave ls -la /music /bumpers`, correct the mounts or permissions, and rescan.
+- The named `station` volume preserves settings across restarts and `docker compose down`. Keep the same Compose project name. **`docker compose down -v` deletes the settings volume, including scheduled backups.** Stop Airwave before restoring settings so a shutdown checkpoint cannot overwrite them.
+- Playback waits for **Play** after a restart unless you enable [unattended operation](#unattended-operation). If a folder fails to load, check `docker compose exec airwave ls -la /music /bumpers`, correct the mounts or permissions, and rescan.
 - If you use AI station IDs, also back up the WAV files with `docker compose exec -T airwave tar -C /data -cf - .airwave-voice > voice-backup.tar`. To restore, run `docker compose exec -T airwave tar -C /data -xf - < voice-backup.tar` before restoring the matching settings and restarting Airwave. Keep backups private; they can contain unapproved previews.
+
+### Unattended operation
+
+Open **Broadcast settings → Unattended operation**. All recovery features
+are optional and default to off. Save the settings and press **Play** for
+the first broadcast.
+
+- **Restore queue and resume** saves the current item, position, ordered
+  queue, history and bumper count when playback changes, every five seconds
+  while playing and on clean shutdown. Only a station that was playing
+  resumes automatically. **Pause** retains the position. **Stop** resets
+  it to zero. Both keep the station off air across restarts. After a crash,
+  a few seconds may repeat. Tracks are matched by path, approved IDs by
+  their cache key. Missing entries are skipped. An interrupted presenter
+  break resumes with the reserved song; old speech is discarded.
+- **Emergency playlist** uses Airwave's built-in ambient demo tracks if
+  a music file fails during playback or a resumed station cannot open its
+  library. The presenter waits while emergency audio plays. Airwave checks
+  the primary library every 15 seconds and switches back when it can.
+  Pausing or stopping suspends recovery. An empty manual queue is intentional.
+- **Icecast → Silence warning** checks outgoing PCM during active playback.
+  Choose 5–300 seconds (try 30) or 0 to disable. Audio above approximately
+  −72 dBFS resets the timer. Long intentional silences can still trigger it.
+  The dashboard and logs report silence. Optional automatic skipping allows
+  two attempts in five minutes. With no next song and no fallback, the
+  station only warns. This measures the source, not a listener's connection.
+
+### Scheduled backups and restore
+
+Set **Back up settings every** to 1–168 hours. Airwave creates the first
+backup when due, checks once a minute while running and keeps seven
+completed sets in `/data/.airwave-backups/` (native: `.airwave-backups`
+beside the config). Each `station-<timestamp>` directory contains
+`station.json` and `.airwave-voice/` with approved IDs. This includes
+presenter profiles, show schedules and the playback queue. Resume still
+requires the saved resume setting. Back up music, bumper folders, `.env`
+and model files separately. Keep exported copies private and off the VM.
+
+Export a completed set, substituting its directory name below:
+
+```sh
+docker compose exec airwave ls -1 /data/.airwave-backups
+mkdir -m 700 station-restore
+backup=station-1798738870453  # replace with the name from the listing
+docker compose cp "airwave:/data/.airwave-backups/$backup/." ./station-restore/
+```
+
+Restore into a fresh `station` volume or a stopped installation with the
+same media mounts. Keep a separate copy of the old settings before replacing
+them. **Starting the service can immediately broadcast** if the snapshot
+was taken on air with resume enabled.
+
+```sh
+docker compose stop airwave
+tar -C station-restore -cf - station.json .airwave-voice | \
+  docker compose run --rm --no-deps -T airwave sh -c 'umask 077; tar -C /data -xf -'
+docker compose up -d
+```
+
+For native playback stop the process, copy `station.json` to the configured
+settings path and `.airwave-voice` alongside it, then restart Airwave.
 
 ## Run without Docker
 
@@ -89,7 +150,7 @@ If Icecast disconnects, Airwave holds playback while disconnected and retries ev
 4. **Auto DJ** keeps four upcoming tracks available when possible. Disable it to remove automatic picks and stop after the last manual request. Use **…** to remove a track or move it to the front. Small libraries will repeat.
 5. Use the player to pause, resume, skip or seek. In local mode the volume control adjusts mpv for everyone.
 
-The folder selected in settings, volume and Auto DJ preference are saved in `.airwave.json`. The queue and playback position last only for the current session. Playback starts only on request. A device or playback failure stops the player and displays an error.
+The folder selected in settings, volume and Auto DJ preference are saved in `.airwave.json`. Enable **Restore queue and resume** for playback recovery. Device errors are shown in the dashboard.
 
 ## Station bumpers
 
@@ -97,7 +158,7 @@ Open **Bumpers → Set folder** and scan a folder of short station IDs or announ
 
 Enter the number of songs between bumpers and click **Apply**. For example, `3` plays a random bumper after three completed songs, just before the fourth. `0` disables automatic bumpers (the default). **Up next** shows the countdown. This works with manual queues and Auto DJ. Skips don’t count, and no automatic bumper plays at the end of an empty queue.
 
-Click a bumper to play immediately, or use **+** to queue it. A manually played bumper resets the count. Rescanning the bumper folder clears queued bumpers and preserves songs. The folder and interval persist across restarts; the count resets on restart, rescan or schedule change.
+Click a bumper to play immediately, or use **+** to queue it. A manually played bumper resets the count. Rescanning the bumper folder clears queued bumpers and preserves songs. The folder and interval persist across restarts; the count resets on rescan, schedule change or restart without resume.
 
 ## AI station IDs
 

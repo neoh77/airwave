@@ -332,7 +332,7 @@ function update(next) {
   $('#review').hidden = !next.studio.requests
   $('#review').textContent = `Requests (${next.requests.length})`
   if (changed || JSON.stringify(old.requests) !== JSON.stringify(next.requests)) renderRequests()
-  const current = library[next.current]
+  const current = next.emergency || library[next.current]
   const presenter = next.presenter
   renderActivity(presenter)
   const intro = presenter.live
@@ -355,8 +355,13 @@ function update(next) {
   $('#upcoming').hidden = !next.bumperEvery
   $('#upcoming').textContent =
     `Auto bumper after ${remaining} more song${remaining === 1 ? '' : 's'}`
-  if (changed || old.current !== next.current || !!old.presenter?.live !== !!intro) {
-    $('#art').innerHTML = current ? cover(current.id) : ''
+  if (
+    changed ||
+    old.current !== next.current ||
+    old.emergency?.id !== next.emergency?.id ||
+    !!old.presenter?.live !== !!intro
+  ) {
+    $('#art').innerHTML = current && !next.emergency ? cover(current.id) : ''
     $('#title').textContent = intro
       ? `${intro.name} · AI presenter`
       : current?.title || 'Queue empty'
@@ -372,8 +377,10 @@ function update(next) {
   }
   if (changed || old.auto !== next.auto || JSON.stringify(old.queue) !== JSON.stringify(next.queue))
     renderQueue()
-  $('#play').disabled = next.current === null && !next.queue.length
-  $('[data-action="next"]').disabled = !intro && !next.queue.length
+  $('#play').disabled =
+    next.current === null && !next.queue.length && !(next.folder && next.studio.fallback)
+  $('#stopStation').disabled = !next.started
+  $('[data-action="next"]').disabled = !intro && !next.emergency && !next.queue.length
   $('[data-action="previous"]').disabled = !current && !next.history.length
   $('#seek').disabled = !next.started || !!next.error
   const live = next.playing && (!stream || stream.status === 'Connected')
@@ -398,6 +405,8 @@ function update(next) {
     $('#mute').ariaLabel = next.volume ? 'Mute' : 'Unmute'
   }
   $('#elapsed').textContent = time(+$('#seek').value)
+  $('#recovery').hidden = !next.recovery
+  if ($('#recovery').textContent !== next.recovery) $('#recovery').textContent = next.recovery || ''
   $('#error').hidden = !next.error && !next.scanning && !next.bumperWarning && !stream?.warning
   $('#error').textContent = next.scanning
     ? 'Scanning audio folder…'
@@ -649,6 +658,8 @@ $('#openBroadcast').onclick = () => {
     else field.value = value
   }
   $('#mixing').disabled = !state.stream
+  $('#backupStatus').textContent =
+    `Keep the latest seven backups. ${state.lastBackup ? 'Last backup: ' + new Date(state.lastBackup).toLocaleString() : 'No scheduled backup recorded.'}`
   fields.requests.disabled = !state.requestPort && !state.studio.requests
   const link = new URL(location.origin)
   if (state.requestPort) link.port = state.requestPort
